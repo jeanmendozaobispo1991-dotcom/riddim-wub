@@ -1,0 +1,132 @@
+# RIDDIM·WUB — Ficha técnica
+
+Synth VST3 monofónico para bajos riddim (140 BPM, seco y agresivo), hecho con JUCE y C++.
+Toma ideas de flujo de Serum, de movimiento de Malström y de organización de Vital.
+No usa código, wavetables ni samples de ninguno de ellos: todo se genera por código.
+
+## 1. Cadena de señal
+
+```
+Osc A (wavetable) ─┐
+Osc B (grain)     ─┼─► MIXER ─► Filtro 1 ─► Filtro 2 ─► Rack de efectos (10) ─► Master
+Sub (seno)        ─┤     │                                   ▲
+Ruido             ─┘     └── el Sub puede ir "Directo" ───────┘
+```
+
+- Monofónico, legato opcional, glide, retrigger por nota.
+- El ADSR de amplitud está antes de los filtros.
+- Cada fuente tiene su propio Nivel (en el oscilador) y además su fader en el Mixer general.
+- El Pan vive solo en el Mixer. El Unison y la afinación viven solo en cada oscilador.
+
+## 2. Pestañas de la interfaz
+
+| Pestaña | Contenido |
+|---|---|
+| OSC | Osc A, Osc B, Sub y Ruido |
+| MEZCLA | Mixer general y los dos filtros |
+| EFECTOS | Rack de 10 efectos en cadena, reordenable |
+| MOD | 3 LFOs, envolvente, Macros y lista de asignaciones |
+| GLOBAL | Voz, afinación, salida, tempo, MIDI y rendimiento |
+
+Siempre visible: barra superior (preset, pestañas, Master) y panel de modulación abajo
+(excepto en MOD, que ya lo muestra completo).
+
+## 3. Osciladores
+
+- **Osc A (wavetable):** Posición, Warp 1, Warp 2, Nivel. Unison: Voces, Detune, Blend.
+  Campos: OCT, SEMI, FINO, FASE, RAND, HP.
+- **Osc B (grain):** Index, Motion, Warp, Nivel. Es una tabla precalculada, no granos en tiempo real.
+- **Sub:** seno, triángulo o cuadrada. Nivel, octava y fase. Siempre mono y centrado.
+- **Ruido:** blanco o rosa. Nivel y color.
+- Las fases del unison y del sub se ajustan para que no se cancelen entre sí.
+
+## 4. Filtros
+
+- Filtro 1 y Filtro 2: FORM (formante), LP, HP, BP o COMB. En serie o en paralelo.
+- Control vocal A-E-I-O-U con curva visible y dos puntos arrastrables (F1 y F2).
+
+## 5. Efectos (rack en cadena, máximo 10)
+
+1 Distorsión (Fold, Soft, Hard) · 2 OTT/Comp · 3 EQ · 4 Filtro · 5 Shift (Bode) ·
+6 Chorus · 7 Flanger · 8 Phaser · 9 Delay (sync) · 10 Reverb.
+Cada uno tiene ON/OFF. Un efecto apagado se salta por completo y no usa CPU.
+
+## 6. Modulación
+
+- **Fuentes (8):** LFO 1, LFO 2, LFO 3, ENV, Velocity, Mod wheel, Macro 1, Macro 2.
+- Se arrastra la fuente sobre cualquier perilla. Máximo 2 fuentes por perilla.
+- El anillo de la perilla muestra la cantidad y el color de la fuente.
+- La modulación se suma por dentro. El DAW solo ve el valor base de cada parámetro.
+- **Regla anti-bucles:** un LFO no puede modular a otro LFO. Solo un Macro puede mover un Rate.
+- **LFO (estilo Serum):** Rate, modo TRIG/ENV/OFF, HZ/BPM, DOT, TRIP, divisiones 1/1 a 1/32,
+  Rise, Delay, Smooth, Grid X/Y con Snap, formas dibujables, guardar y cargar formas.
+
+## 7. Calidad de audio y rendimiento
+
+Referencias: guía de CPU de Serum 2, guía de usuario de Vital, documentación de Malström.
+
+| Decisión | Motivo |
+|---|---|
+| Sobremuestreo 2× por defecto (1×, 2×, 4×, 8×) | Serum recomienda 2× y Vital lo marca como recomendado. Al ser monofónico, cuesta poco |
+| Se sobremuestrea solo lo no lineal (warp, drive de filtro, fold) | Reverb, delay y coro no generan aliasing |
+| ADAA en el fold | Permite usar menos sobremuestreo |
+| Tablas con una versión por rango de notas, calculadas al cargar | Evita aliasing sin gastar CPU en tiempo real |
+| Interpolación cúbica (Catmull-Rom) y tablas de 4096 muestras, siempre | En las pruebas, el ruido inarmónico del peor caso bajó de -52 dB (lineal, 2048) a -78 dB. En un synth mono cuesta poco |
+| Unison máximo 7 | Serum indica que 3 a 7 es suficiente |
+| Más cuerpo con el efecto Chorus, no con más voces | El chorus se procesa una sola vez |
+| Silencio sin costo: voz y colas de efectos por debajo de -90 dB no se procesan | Igual que las voces sin uso de Malström |
+| Fuentes que se saltan los filtros (Sub directo) | Ahorra CPU y mantiene el sub limpio |
+| Modulación por bloques pequeños con suavizado, solo el FM va muestra a muestra | Menos CPU sin ruido de escalones |
+| Sobremuestreo IIR sin latencia en vivo, FIR de fase lineal en RENDER | Latencia cero al tocar |
+| Un hilo para el sonido y otro para la interfaz | Igual que Serum. Repartir el sonido no ayuda a un synth mono |
+
+Lo que no está verificado en fuentes públicas (se mide en las pruebas): el uso de SIMD para el unison.
+
+## 8. Reglas del hilo de audio
+
+1. Sin reservar memoria, sin bloqueos (mutex) y sin escribir logs.
+2. Todo se reserva en `prepareToPlay`. Nada de `new`, `std::vector::push_back` ni `std::function`.
+3. Los parámetros se leen como atómicos (`getRawParameterValue`).
+4. Siempre `ScopedNoDenormals`. Salida protegida contra NaN e infinitos, con DC filter y limitador final.
+5. Si el DAW no envía tempo, se usa 140 BPM.
+6. Los IDs de parámetros nunca se renombran: rompería los proyectos guardados.
+7. Los datos para dibujar (ondas, espectro) pasan a la interfaz por una cola sin bloqueo.
+8. La interfaz solo se redibuja en la pestaña visible, a unos 30 fps.
+
+## 9. Parámetros de la fase 1 (IDs estables)
+
+| ID | Rango | Valor por defecto |
+|---|---|---|
+| `master` | 0 a 1 | 0.75 |
+| `glide_ms` | 0 a 500 ms | 35 |
+| `legato` | apagado o encendido | apagado |
+| `oscA_pos` | 0 a 1 | 0.45 |
+| `oscA_level` | 0 a 1 | 0.8 |
+| `oscA_voices` | 1 a 7 | 3 |
+| `oscA_detune` | 0 a 1 | 0.22 |
+| `oscA_blend` | 0 a 1 | 0.7 |
+| `sub_level` | 0 a 1 | 0.7 |
+| `amp_attack_ms` | 0 a 200 ms | 0 |
+| `amp_decay_ms` | 5 a 2000 ms | 120 |
+| `amp_sustain` | 0 a 1 | 0.7 |
+| `amp_release_ms` | 5 a 2000 ms | 40 |
+
+## 10. Fases
+
+1. **Esqueleto que suena:** un oscilador wavetable con unison, sub, ADSR, glide, mono. *(esta entrega)*
+2. Cadena completa: Osc B, ruido, mixer, sobremuestreo y fold.
+3. Filtros formantes y LFOs.
+4. Modulación por arrastrar y soltar, interfaz con pestañas y presets.
+5. Rack de efectos, compilación automática y release.
+
+## 11. Pruebas
+
+- Pruebas del núcleo DSP sin JUCE (`tests/`): NaN, aliasing medido con FFT (menos de -70 dB), tamaños de bloque, glide, ADSR.
+- `pluginval` en nivel alto en la integración continua (se agrega en la fase 2).
+- Bloques de 1 a 4096 muestras, frecuencias de 44.1 a 192 kHz, automatización extrema.
+- Probar en Ableton, FL Studio y Reaper antes de cada release.
+
+## 12. Licencia
+
+JUCE 8 se distribuye bajo AGPLv3 o licencia comercial. Si publicas el .vst3 sin comprar la
+licencia comercial, el código del plugin también debe ser abierto bajo AGPLv3.
