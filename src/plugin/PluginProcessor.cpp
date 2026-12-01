@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 
 namespace
 {
@@ -130,8 +131,7 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
 juce::AudioProcessorEditor* RiddimWubProcessor::createEditor()
 {
-    // Fase 1: editor genérico con todos los parámetros. La interfaz final llega en la fase 4.
-    return new juce::GenericAudioProcessorEditor(*this);
+    return new RiddimWubEditor(*this);
 }
 
 void RiddimWubProcessor::getStateInformation(juce::MemoryBlock& destData)

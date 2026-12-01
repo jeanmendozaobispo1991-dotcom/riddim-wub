@@ -44,7 +44,10 @@ if(RDW_BUILD_PLUGIN)
         PRODUCT_NAME "Riddim Wub"
         COMPANY_NAME "RiddimWub")
 
-    target_sources(RiddimWub PRIVATE src/plugin/PluginProcessor.cpp src/plugin/PluginProcessor.h)
+    target_sources(RiddimWub PRIVATE
+        src/plugin/PluginProcessor.cpp src/plugin/PluginProcessor.h
+        src/plugin/PluginEditor.cpp src/plugin/PluginEditor.h
+        src/plugin/ui/Look.h src/plugin/ui/Pages.h)
 
     # Windows: leer el código fuente como UTF-8 (nombres con tildes)
     target_compile_options(RiddimWub PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
