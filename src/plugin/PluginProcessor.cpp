@@ -11,8 +11,10 @@ constexpr int kVer = 1;
 std::unique_ptr<juce::AudioParameterFloat> makeFloat(const char* id, const char* name, NormalisableRange<float> r, float def,
                                                      const char* suffix = "")
 {
-    return std::make_unique<juce::AudioParameterFloat>(ParameterID{id, kVer}, name, r, def,
-                                                       juce::AudioParameterFloatAttributes().withLabel(suffix));
+    // Los textos están en UTF-8. Un const char* se leería como Latin-1 y "ó" saldría como "Ã³".
+    return std::make_unique<juce::AudioParameterFloat>(
+        ParameterID{id, kVer}, juce::String::fromUTF8(name), r, def,
+        juce::AudioParameterFloatAttributes().withLabel(juce::String::fromUTF8(suffix)));
 }
 } // namespace
 

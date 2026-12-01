@@ -46,6 +46,9 @@ if(RDW_BUILD_PLUGIN)
 
     target_sources(RiddimWub PRIVATE src/plugin/PluginProcessor.cpp src/plugin/PluginProcessor.h)
 
+    # Windows: leer el código fuente como UTF-8 (nombres con tildes)
+    target_compile_options(RiddimWub PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+
     target_compile_definitions(RiddimWub PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
