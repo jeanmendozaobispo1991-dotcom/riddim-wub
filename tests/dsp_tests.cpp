@@ -314,7 +314,7 @@ static void testPhase2()
     renderStereoNote(48000.0, 45, 8192, p, l, r);
     bool same = true;
     for (size_t i = 0; i < l.size(); ++i)
-        same = same && l[i] == r[i];
+        same = same && std::abs(l[i] - r[i]) < 1.0e-6f; // tolerancia: el compilador puede fusionar operaciones distinto en cada canal
     CHECK(same, "con pan al centro los dos canales son iguales");
 
     // Osc B suma energía y puede estar en otra afinación
