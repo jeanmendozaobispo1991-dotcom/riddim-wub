@@ -134,3 +134,13 @@ licencia comercial, el código del plugin también debe ser abierto bajo AGPLv3.
 ## Estado de la fase 2
 Hecho: Osc B, ruido con tono, sub de -1/-2 octavas, afinación (octava, semitonos, cents), fase inicial y fase aleatoria, mezclador con nivel, pan y mute por fuente (salida estéril en estéreo), pestaña MEZCLA.
 Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fase 3 y 5), porque ahora no hay nada que lo necesite y solo costaría CPU. pluginval entra en CI junto con ellos.
+
+## Estado: fases 3–5 (completas)
+
+- **Filtros**: 2 filtros (formante A-E-I-O-U, LP, HP, BP, peine), serie o paralelo, sub directo opcional.
+- **Modulación**: 3 LFO con forma dibujable (64 puntos, sync BPM/Hz), ENV, Velocity, Mod wheel, 2 Macros. Máximo 2 fuentes por perilla; el Rate de un LFO solo lo mueven los Macros. Arrastrar y soltar sobre la perilla; clic derecho para cantidad/quitar.
+- **Efectos (10)**: Distorsión, OTT, EQ, Filtro, Shifter, Chorus, Flanger, Phaser, Delay, Reverb; orden reordenable.
+- **Presets**: 7 de fábrica + usuario en `RiddimWub/Presets/*.rdwpreset`.
+- **Sin sobremuestreo**: se usa ADAA (tanh, fold, clip). Limitación conocida: Warp Bend/Sync deja algo de aliasing en notas muy agudas (~-29 dB).
+- Un único wavetable (el selector es solo una etiqueta); Pan solo en el mezclador.
+- IDs de parámetros estables (versión 1); no renombrar.
