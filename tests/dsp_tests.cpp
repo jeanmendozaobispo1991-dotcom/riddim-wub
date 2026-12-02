@@ -100,10 +100,11 @@ static void testBank()
     rdw::WavetableBank bank;
     bool finite = true, guard = true;
     float peak0 = 0.0f;
+    for (int tab = 0; tab < rdw::WavetableBank::kTables; ++tab)
     for (int f = 0; f < rdw::WavetableBank::kFrames; ++f)
         for (int m = 0; m < rdw::WavetableBank::kMips; ++m)
         {
-            const float* t = bank.table(f, m);
+            const float* t = bank.table(tab, f, m);
             for (int i = 0; i <= rdw::WavetableBank::kSize; ++i)
                 finite = finite && std::isfinite(t[i]);
             guard = guard && t[rdw::WavetableBank::kSize] == t[0];

@@ -131,6 +131,8 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.master = v[pid::master];
     p.glideMs = v[pid::glide_ms];
     p.legato = v[pid::legato] > 0.5f;
+    p.tableA = I(pid::oscA_table);
+    p.tableB = I(pid::oscB_table);
     p.oscPos = v[pid::oscA_pos];
     p.oscLevel = v[pid::oscA_level];
     p.voices = I(pid::oscA_voices);
@@ -653,6 +655,7 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pos", 3, 0.25f);
         break;
     case 2: // gruñido con vocales
+        setP("oscA_table", 2);
         setP("oscA_pos", 0.55f);
         setP("oscA_voices", 5);
         setP("oscA_detune", 0.3f);
@@ -692,6 +695,7 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 3, 0.5f);
         break;
     case 4: // lead agudo con sacudida
+        setP("oscA_table", 5);
         setP("oscA_pos", 0.8f);
         setP("oscA_voices", 7);
         setP("oscA_detune", 0.4f);
@@ -715,6 +719,7 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 3, 0.4f);
         break;
     case 5: // cortes de cuadrada, para riddim
+        setP("oscA_table", 1);
         setP("oscA_pos", 0.4f);
         setP("oscA_voices", 3);
         setP("flt1_on", 1);
@@ -730,6 +735,7 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 0, 0.7f);
         break;
     default: // wub con fold
+        setP("oscA_table", 6);
         setP("oscA_pos", 0.2f);
         setP("oscA_voices", 3);
         setP("flt1_on", 1);

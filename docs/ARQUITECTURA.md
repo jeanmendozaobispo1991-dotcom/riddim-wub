@@ -142,5 +142,5 @@ Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fa
 - **Efectos (10)**: Distorsión, OTT, EQ, Filtro, Shifter, Chorus, Flanger, Phaser, Delay, Reverb; orden reordenable.
 - **Presets**: 7 de fábrica + usuario en `RiddimWub/Presets/*.rdwpreset`.
 - **Sin sobremuestreo**: se usa ADAA (tanh, fold, clip). Limitación conocida: Warp Bend/Sync deja algo de aliasing en notas muy agudas (~-29 dB).
-- Un único wavetable (el selector es solo una etiqueta); Pan solo en el mezclador.
+- 8 tablas de ondas por oscilador (Growl, Saw→Square, Vocal, Metal, PWM, Screech, Fold, Sine→Saw), 16 cuadros con crossfade y mipmaps por cuadro (como Serum). Selector con menú y flechas; cambio de tabla con fundido de 5 ms. Sin importar tablas propias todavía. Pan solo en el mezclador.
 - IDs de parámetros estables (versión 1); no renombrar.

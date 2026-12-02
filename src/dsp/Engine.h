@@ -29,6 +29,7 @@ struct Params
     bool legato = false;
 
     // Osc A
+    int tableA = 0, tableB = 0; // tabla de ondas elegida (0..7)
     float oscPos = 0.45f;   // 0..1 posición en la wavetable
     float oscLevel = 0.8f;  // 0..1
     int voices = 3;         // 1..7
@@ -95,7 +96,7 @@ inline float cubic(float y0, float y1, float y2, float y3, float t) noexcept
 }
 
 // Lectura de la wavetable: elige el mipmap según la frecuencia y mezcla dos cuadros
-inline float readWavetable(const WavetableBank& bank, double phase, double inc, float pos) noexcept
+inline float readWavetable(const WavetableBank& bank, int tab, double phase, double inc, float pos) noexcept
 {
     int mip = 0;
     double r = 1024.0 * inc; // mip = ceil(log2(1024 * inc)): 512>>mip armónicos <= Nyquist
@@ -118,8 +119,8 @@ inline float readWavetable(const WavetableBank& bank, double phase, double inc, 
     // Interpolación cúbica (Catmull-Rom) con índices que dan la vuelta al ciclo
     constexpr int mask = WavetableBank::kSize - 1;
     const int im1 = (i0 - 1) & mask, ip1 = (i0 + 1) & mask, ip2 = (i0 + 2) & mask;
-    const float* a = bank.table(f0, mip);
-    const float* c = bank.table(f0 + 1, mip);
+    const float* a = bank.table(tab, f0, mip);
+    const float* c = bank.table(tab, f0 + 1, mip);
     const float sa = cubic(a[im1], a[i0], a[ip1], a[ip2], fr);
     const float sc = cubic(c[im1], c[i0], c[ip1], c[ip2], fr);
     return sa + (sc - sa) * t;
@@ -175,7 +176,7 @@ public:
     }
 
     // warp1 = Bend (curva la fase), warp2 = Sync (repite el ciclo dentro del ciclo). Ambos 0..1
-    float process(const WavetableBank& bank, double baseInc, float pos, float warp1 = 0.0f, float warp2 = 0.0f) noexcept
+    float process(const WavetableBank& bank, int tab, double baseInc, float pos, float warp1 = 0.0f, float warp2 = 0.0f) noexcept
     {
         float sum = 0.0f;
         const double sync = 1.0 + 7.0 * double(warp2), bend = 1.0 + 3.0 * double(warp1);
@@ -193,14 +194,14 @@ public:
             if (warp1 > 0.0f)
                 wp = std::pow(wp, bend);
             const double mipInc = std::min(inc * slope, 0.49);
-            float v = readWavetable(bank, wp, mipInc, pos);
+            float v = readWavetable(bank, tab, wp, mipInc, pos);
             // Sync con ratio no entero: al reiniciar el ciclo la onda da un salto. Se suaviza con polyBLEP
             if (warp2 > 0.0f && (ph < inc || ph > 1.0 - inc))
             {
                 double endPhase = sync - std::floor(sync); // fase de la onda justo antes del reinicio
                 if (warp1 > 0.0f)
                     endPhase = std::pow(endPhase, bend);
-                const float jump = readWavetable(bank, 0.0, mipInc, pos) - readWavetable(bank, endPhase, mipInc, pos);
+                const float jump = readWavetable(bank, tab, 0.0, mipInc, pos) - readWavetable(bank, tab, endPhase, mipInc, pos);
                 double t, blep;
                 if (ph < inc)
                 {
@@ -236,6 +237,10 @@ public:
         p_ = initial; // los suavizados arrancan en estos valores: sin fundido al cargar
         sr_ = std::max(8000.0, sampleRate);
         invSr_ = 1.0 / sr_;
+        tabStep_ = float(1.0 / (0.005 * sr_));
+        tabA_ = p_.tableA;
+        tabB_ = p_.tableB;
+        gTabA_ = gTabB_ = 1.0f;
         env_.prepare(sr_);
         for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_})
             sm->prepare(sr_);
@@ -396,11 +401,15 @@ private:
                 const float pa = posA_.next(), pb = posB_.next();
                 const float a1 = wA1_.next(), a2 = wA2_.next(), b1 = wB1_.next(), b2 = wB2_.next();
 
+                // Cambio de tabla con la nota sonando: bajada rápida, cambio y subida (evita el clic)
+                fadeTable(tabA_, gTabA_, p_.tableA);
+                fadeTable(tabB_, gTabB_, p_.tableB);
+
                 float sa = 0.0f, sb = 0.0f, ss = 0.0f, sn = 0.0f;
                 if (!lvA_.silent())
-                    sa = la * unisonA_.process(bank_, std::min(inc * tuneA_, 0.49), pa, a1, a2);
+                    sa = la * gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * tuneA_, 0.49), pa, a1, a2);
                 if (!lvB_.silent())
-                    sb = lb * unisonB_.process(bank_, std::min(inc * tuneB_, 0.49), pb, b1, b2);
+                    sb = lb * gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * tuneB_, 0.49), pb, b1, b2);
                 if (!lvS_.silent())
                     ss = ls * float(std::sin(2.0 * kPi * subPhase_));
                 subPhase_ += inc * subMul_;
@@ -523,7 +532,25 @@ private:
         count_ = w;
     }
 
+    void fadeTable(int& cur, float& g, int want) const noexcept
+    {
+        if (cur != want)
+        {
+            g -= tabStep_;
+            if (g <= 0.0f)
+            {
+                g = 0.0f;
+                cur = want;
+            }
+        }
+        else if (g < 1.0f)
+            g = std::min(1.0f, g + tabStep_);
+    }
+
     WavetableBank bank_;
+    int tabA_ = 0, tabB_ = 0;
+    float gTabA_ = 1.0f, gTabB_ = 1.0f;
+    float tabStep_ = 0.01f;
     StereoFilter filt1_, filt2_;
     FxRack* fx_ = nullptr;
     std::array<float, kChunk> mainL_{}, mainR_{}, subL_{}, subR_{}, tmpL_{}, tmpR_{}, scratchR_{};

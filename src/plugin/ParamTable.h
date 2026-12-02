@@ -138,4 +138,6 @@
     X(fx_reverb_on, "Reverb Activo", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
     X(fx_reverb_size, "Reverb Tamaño", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
     X(fx_reverb_damp, "Reverb Damp", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
-    X(fx_reverb_mix, "Reverb Mezcla", 'F', 0.0f, 1.0f, 0.25f, 1.0f, 0.0f, "", true)
+    X(fx_reverb_mix, "Reverb Mezcla", 'F', 0.0f, 1.0f, 0.25f, 1.0f, 0.0f, "", true) \
+    X(oscA_table, "Osc A Tabla", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(oscB_table, "Osc B Tabla", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false)

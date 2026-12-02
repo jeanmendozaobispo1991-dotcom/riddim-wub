@@ -332,15 +332,22 @@ private:
 class WavetableView : public juce::Component, private juce::Timer
 {
 public:
-    WavetableView(APVTS& apvts, const juce::String& posId, juce::Colour colour)
-        : pos_(apvts.getRawParameterValue(posId)), colour_(colour)
+    WavetableView(APVTS& apvts, const juce::String& posId, const juce::String& tableId, juce::Colour colour)
+        : pos_(apvts.getRawParameterValue(posId)), tab_(apvts.getRawParameterValue(tableId)), colour_(colour)
     {
+        rebuild(juce::roundToInt(tab_->load()));
+        startTimerHz(30); // visibilityChanged no avisa cuando se muestra el padre: el temporizador corre siempre
+    }
+
+    void rebuild(int tab)
+    {
+        shown_ = tab;
         const auto& bank = uiBank();
         constexpr int n = 160;
         for (int i = 0; i < kLines; ++i)
         {
             const int frame = juce::roundToInt(float(i) / float(kLines - 1) * float(rdw::WavetableBank::kFrames - 1));
-            const float* t = bank.table(frame, 3); // mipmap suave (64 armónicos) para dibujar
+            const float* t = bank.table(tab, frame, 3); // mipmap suave (64 armónicos) para dibujar
             auto& line = lines_[size_t(i)];
             line.resize(n);
             for (int k = 0; k < n; ++k)
@@ -403,7 +410,15 @@ public:
 private:
     void timerCallback() override
     {
+        if (!isShowing())
+            return;
         const float p = pos_->load();
+        const int t = juce::roundToInt(tab_->load());
+        if (t != shown_)
+        {
+            rebuild(t);
+            repaint();
+        }
         if (p != last_)
         {
             last_ = p;
@@ -413,6 +428,8 @@ private:
 
     static constexpr int kLines = 10;
     std::atomic<float>* pos_;
+    std::atomic<float>* tab_;
+    int shown_ = 0;
     float last_ = -1.0f;
     juce::Colour colour_;
     std::array<std::vector<float>, kLines> lines_;
@@ -554,18 +571,26 @@ inline juce::String signedInt(double v)
 }
 
 // ---------------------------------------------------------------- Panel de un oscilador (A o B)
-class OscPanel : public Panel
+class OscPanel : public Panel, private juce::Timer
 {
 public:
     OscPanel(APVTS& apvts, const juce::String& prefix, const juce::String& title, juce::Colour colour)
-        : Panel(title, colour), view(apvts, prefix + "_pos", colour), table(U("Tabla de ondas:  Saw → Growl  (la posición recorre 16 cuadros)")),
+        : Panel(title, colour), view(apvts, prefix + "_pos", prefix + "_table", colour), apvts_(apvts), tableId_(prefix + "_table"), table(""),
           kPos(U("Posición"), colour), kWarp1("Bend", colour), kWarp2("Sync", colour), kLevel("Nivel", colour),
           kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), fOct("Oct"), fSemi("Semi"),
           fFine("Fino"), fPhase("Fase"), fRand("Rand")
     {
         addAndMakeVisible(view);
         addAndMakeVisible(table);
-        table.setEnabled(false);
+        table.onClick = [this] { showTableMenu(); };
+        prevT.setButtonText(U("◀"));
+        nextT.setButtonText(U("▶"));
+        prevT.onClick = [this] { stepTable(-1); };
+        nextT.onClick = [this] { stepTable(1); };
+        addAndMakeVisible(prevT);
+        addAndMakeVisible(nextT);
+        updateTableText();
+        startTimerHz(10);
 
         kPos.attach(apvts, prefix + "_pos", pct);
         kLevel.attach(apvts, prefix + "_level", pct);
@@ -593,7 +618,10 @@ public:
     void resized() override
     {
         auto a = inner();
-        table.setBounds(a.removeFromTop(26));
+        auto row = a.removeFromTop(26);
+        prevT.setBounds(row.removeFromLeft(28));
+        nextT.setBounds(row.removeFromRight(28));
+        table.setBounds(row.reduced(4, 0));
         a.removeFromTop(6);
         view.setBounds(a.removeFromTop(268));
         a.removeFromTop(6);
@@ -605,8 +633,53 @@ public:
     }
 
 private:
+    void timerCallback() override { updateTableText(); }
+
+    void updateTableText()
+    {
+        const int t = juce::roundToInt(apvts_.getRawParameterValue(tableId_)->load());
+        const auto text = U("Tabla de ondas:  ") + U(rdw::WavetableBank::tableName(t)) + U("   ▾");
+        if (table.getButtonText() != text)
+            table.setButtonText(text);
+    }
+
+    void stepTable(int d)
+    {
+        const int n = rdw::WavetableBank::kTables;
+        const int cur = juce::roundToInt(apvts_.getRawParameterValue(tableId_)->load());
+        if (auto* p = apvts_.getParameter(tableId_))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost(p->convertTo0to1(float((cur + d + n) % n)));
+            p->endChangeGesture();
+        }
+        updateTableText();
+    }
+
+    void showTableMenu()
+    {
+        juce::PopupMenu m;
+        const int cur = juce::roundToInt(apvts_.getRawParameterValue(tableId_)->load());
+        for (int i = 0; i < rdw::WavetableBank::kTables; ++i)
+            m.addItem(i + 1, U(rdw::WavetableBank::tableName(i)), true, i == cur);
+        juce::Component::SafePointer<OscPanel> self(this);
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&table), [self](int r) {
+            if (self == nullptr || r == 0)
+                return;
+            if (auto* p = self->apvts_.getParameter(self->tableId_))
+            {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost(p->convertTo0to1(float(r - 1)));
+                p->endChangeGesture();
+            }
+            self->updateTableText();
+        });
+    }
+
     WavetableView view;
-    juce::TextButton table;
+    APVTS& apvts_;
+    juce::String tableId_;
+    juce::TextButton table, prevT, nextT;
     Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend;
     Field fOct, fSemi, fFine, fPhase, fRand;
 };
