@@ -1,5 +1,6 @@
 // Pruebas del núcleo DSP (sin JUCE). Se ejecutan con: ctest --output-on-failure
 #include "dsp/Engine.h"
+#include "dsp/Lfo.h"
 
 #include <cstdio>
 #include <vector>
@@ -414,6 +415,409 @@ static void testPhase2()
     CHECK(ok, "con todo al máximo la salida sigue siendo finita y entre -1 y 1");
 }
 
+// ---- Fases 3 a 5: filtros, LFO, efectos ----
+static double tone(const std::vector<float>& v, double f, double sr)
+{
+    // Goertzel: amplitud de una frecuencia en la señal
+    double re = 0.0, im = 0.0;
+    for (size_t i = 0; i < v.size(); ++i)
+    {
+        const double w = 2.0 * rdw::kPi * f * double(i) / sr;
+        re += double(v[i]) * std::cos(w);
+        im += double(v[i]) * std::sin(w);
+    }
+    return 2.0 * std::sqrt(re * re + im * im) / double(v.size());
+}
+
+static std::vector<float> sine(double f, double sr, int n, float amp = 0.3f)
+{
+    std::vector<float> v(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i)
+        v[size_t(i)] = amp * float(std::sin(2.0 * rdw::kPi * f * i / sr));
+    return v;
+}
+
+static std::vector<float> noiseBuf(int n, uint32_t seed = 12345, float amp = 0.3f)
+{
+    rdw::Rng r;
+    r.s = seed;
+    std::vector<float> v(static_cast<size_t>(n));
+    for (auto& x : v)
+        x = amp * r.nextBipolar();
+    return v;
+}
+
+static std::vector<float> runFilter(const rdw::FilterParams& p, std::vector<float> in, double sr)
+{
+    rdw::StereoFilter f;
+    f.prepare(sr);
+    f.setParams(p);
+    f.snapCutoff();
+    auto r = in;
+    for (size_t i = 0; i < in.size(); i += 256)
+    {
+        const int m = int(std::min<size_t>(256, in.size() - i));
+        f.process(in.data() + i, r.data() + i, m);
+    }
+    return in;
+}
+
+static std::vector<float> tail(const std::vector<float>& v)
+{
+    return std::vector<float>(v.begin() + long(v.size() / 2), v.end());
+}
+
+static void testFilters()
+{
+    std::printf("Filtros\n");
+    const double sr = 48000.0;
+    rdw::FilterParams p;
+    p.on = true;
+    p.cutoff = 1000.0f;
+    p.res = 0.0f;
+
+    p.type = rdw::kLowpass;
+    const double lo = tone(tail(runFilter(p, sine(100, sr, 48000), sr)), 100, sr);
+    const double hi = tone(tail(runFilter(p, sine(8000, sr, 48000), sr)), 8000, sr);
+    std::printf("  LP 1k: 100 Hz %.3f, 8 kHz %.4f\n", lo, hi);
+    CHECK(lo > 0.27, "el pasa-bajos deja pasar las graves");
+    CHECK(hi < 0.3 * 0.03, "el pasa-bajos corta las agudas (más de 30 dB)");
+
+    p.type = rdw::kHighpass;
+    const double lo2 = tone(tail(runFilter(p, sine(100, sr, 48000), sr)), 100, sr);
+    const double hi2 = tone(tail(runFilter(p, sine(8000, sr, 48000), sr)), 8000, sr);
+    CHECK(hi2 > 0.27 && lo2 < 0.3 * 0.03, "el pasa-altos hace lo contrario");
+
+    p.type = rdw::kBandpass;
+    p.res = 0.5f;
+    const double mid = tone(tail(runFilter(p, sine(1000, sr, 48000), sr)), 1000, sr);
+    const double far = tone(tail(runFilter(p, sine(8000, sr, 48000), sr)), 8000, sr);
+    CHECK(mid > 5.0 * far, "el pasa-banda deja pasar su frecuencia central");
+
+    // Mezcla 0 = sin efecto
+    p.type = rdw::kLowpass;
+    p.mix = 0.0f;
+    const auto dry = runFilter(p, sine(8000, sr, 4096), sr);
+    const auto ref = sine(8000, sr, 4096);
+    double d = 0.0;
+    for (size_t i = 0; i < ref.size(); ++i)
+        d = std::max(d, double(std::abs(dry[i] - ref[i])));
+    CHECK(d < 1e-6, "con Mix 0 el filtro no cambia la señal");
+
+    // Formante: la vocal A pone energía cerca de 800 Hz y la I cerca de 2300 Hz
+    p.type = rdw::kFormant;
+    p.mix = 1.0f;
+    p.cutoff = 1000.0f;
+    p.res = 0.3f;
+    p.vowel = 0.0f;
+    const auto a = tail(runFilter(p, noiseBuf(96000), sr));
+    p.vowel = 0.5f * 1.0f; // la 'I' está en 2/4
+    const auto iv = tail(runFilter(p, noiseBuf(96000), sr));
+    const double aLow = tone(a, 800, sr), aHigh = tone(a, 2300, sr);
+    const double iLow = tone(iv, 400, sr), iHigh = tone(iv, 2300, sr);
+    std::printf("  formante A: 800 Hz %.4f / 2300 Hz %.4f ; I: 400 Hz %.4f / 2300 Hz %.4f\n", aLow, aHigh, iLow, iHigh);
+    CHECK(aLow > 2.0 * aHigh, "la vocal A tiene energía en 800 Hz");
+    CHECK(iHigh > 1.5 * tone(iv, 1000, sr), "la vocal I resalta 2300 Hz");
+
+    // Todos los tipos con valores extremos siguen siendo finitos
+    bool ok = true;
+    for (int type = 0; type < 5; ++type)
+        for (double rate : {8000.0, 48000.0, 192000.0})
+            for (float cut : {20.0f, 500.0f, 20000.0f})
+                for (float res : {0.0f, 1.0f})
+                {
+                    rdw::FilterParams q;
+                    q.on = true;
+                    q.type = type;
+                    q.cutoff = cut;
+                    q.res = res;
+                    q.drive = 1.0f;
+                    q.vowel = 0.7f;
+                    ok = ok && allFinite(runFilter(q, noiseBuf(8192, 99, 0.9f), rate), 100.0f);
+                }
+    CHECK(ok, "los filtros nunca devuelven NaN ni valores enormes");
+}
+
+static void testFilterInEngine()
+{
+    std::printf("Filtros dentro del motor y Sub directo\n");
+    auto p = cleanParams();
+    p.oscLevel = 0.0f;
+    p.subLevel = 1.0f;
+    std::vector<float> l, r;
+    renderStereoNote(48000.0, 45, 8192, p, l, r);
+    const double plain = rmsOf(l);
+    p.f1.on = true;
+    p.f1.type = rdw::kHighpass;
+    p.f1.cutoff = 8000.0f;
+    renderStereoNote(48000.0, 45, 8192, p, l, r);
+    const double filtered = rmsOf(l);
+    p.subDirect = true;
+    renderStereoNote(48000.0, 45, 8192, p, l, r);
+    const double direct = rmsOf(l);
+    std::printf("  sub: sin filtro %.3f, con HP %.4f, directo %.3f\n", plain, filtered, direct);
+    CHECK(filtered < 0.1 * plain, "un pasa-altos alto quita el sub");
+    CHECK(direct > 0.9 * plain, "con Sub directo el sub se salta los filtros");
+
+    // En paralelo y en serie siguen sonando y son finitos
+    auto q = cleanParams();
+    q.f1.on = q.f2.on = true;
+    q.f1.type = rdw::kLowpass;
+    q.f2.type = rdw::kFormant;
+    q.f1.cutoff = 2000.0f;
+    q.f1.res = 0.8f;
+    q.parallel = true;
+    renderStereoNote(48000.0, 40, 8192, q, l, r);
+    CHECK(rmsOf(l) > 0.005 && allFinite(l, 1.0f), "filtros en paralelo");
+    q.parallel = false;
+    renderStereoNote(48000.0, 40, 8192, q, l, r);
+    CHECK(rmsOf(l) > 0.003 && allFinite(l, 1.0f), "filtros en serie");
+}
+
+static void testLfo()
+{
+    std::printf("LFO y fuentes de modulación\n");
+    const double sr = 48000.0;
+    std::array<std::atomic<float>, 64> table;
+    for (int i = 0; i < 64; ++i)
+        table[size_t(i)] = float(std::sin(2.0 * rdw::kPi * i / 64.0));
+    rdw::Lfo lfo;
+    lfo.prepare(sr);
+    lfo.setTable(table.data());
+
+    rdw::LfoParams p;
+    p.sync = false;
+    p.rateHz = 2.0f;
+    lfo.noteOn(p);
+    float v = 0.0f;
+    for (int i = 0; i < 6000; ++i) // 0.25 s = un cuarto de ciclo a 2 Hz (en bloques de 32 muestras ≈ 187 bloques)
+        if (i % 32 == 0)
+            lfo.advance(32, 140.0, p), v = lfo.value();
+    std::printf("  seno 2 Hz a ~0.12 s: %.3f\n", v);
+    CHECK(std::abs(v - std::sin(2.0 * rdw::kPi * 2.0 * (6000 / 32 * 32) / sr)) < 0.1, "el LFO sigue su tabla a la velocidad pedida");
+
+    // Sincronía: 1/4 a 120 BPM = 2 Hz; punteado y tresillo
+    rdw::LfoParams q;
+    q.sync = true;
+    q.div = 2;
+    CHECK(std::abs(rdw::lfoHz(q, 120.0) - 2.0) < 1e-9, "1/4 a 120 BPM son 2 Hz");
+    q.dot = true;
+    CHECK(std::abs(rdw::lfoHz(q, 120.0) - 2.0 / 1.5) < 1e-9, "1/4 punteado es 1.5 veces más lento");
+    q.dot = false;
+    q.trip = true;
+    CHECK(std::abs(rdw::lfoHz(q, 120.0) - 3.0) < 1e-9, "1/4 de tresillo es 1.5 veces más rápido");
+
+    // Modo ENV: una sola pasada y se queda en el final
+    std::array<std::atomic<float>, 64> ramp;
+    for (int i = 0; i < 64; ++i)
+        ramp[size_t(i)] = -1.0f + 2.0f * float(i) / 63.0f;
+    rdw::Lfo e;
+    e.prepare(sr);
+    e.setTable(ramp.data());
+    rdw::LfoParams ep;
+    ep.sync = false;
+    ep.rateHz = 10.0f;
+    ep.mode = rdw::kLfoEnv;
+    e.noteOn(ep);
+    for (int i = 0; i < 100; ++i)
+        e.advance(480, 140.0, ep); // 1 s
+    CHECK(e.value() > 0.9f, "en modo ENV el LFO se queda al final de la forma");
+
+    // Delay y Rise
+    rdw::LfoParams dp;
+    dp.sync = false;
+    dp.rateHz = 5.0f;
+    dp.delayMs = 500.0f;
+    rdw::Lfo d;
+    d.prepare(sr);
+    d.setTable(table.data());
+    d.noteOn(dp);
+    for (int i = 0; i < 10; ++i)
+        d.advance(480, 140.0, dp); // 100 ms
+    CHECK(d.value() == 0.0f, "durante el Delay el LFO vale cero");
+
+    // Todas las fuentes quedan en sus rangos
+    rdw::ModSources ms;
+    ms.prepare(sr);
+    for (int i = 0; i < 3; ++i)
+        ms.lfo[size_t(i)].setTable(table.data());
+    ms.env.setParams(1.0f, 100.0f, 0.5f, 100.0f);
+    ms.env.gateOn();
+    ms.velocity = 0.8f;
+    ms.wheel = 0.3f;
+    ms.macro = {{0.2f, 0.9f}};
+    std::array<rdw::LfoParams, 3> lp{};
+    for (int i = 0; i < 200; ++i)
+        ms.advance(32, 140.0, lp);
+    bool ok = true;
+    for (float x : ms.values)
+        ok = ok && std::isfinite(x) && x >= -1.0f && x <= 1.0f;
+    CHECK(ok, "las 8 fuentes de modulación están entre -1 y 1");
+    CHECK(ms.values[4] == 0.8f && ms.values[6] == 0.2f && ms.values[7] == 0.9f, "Velocity y Macros pasan tal cual");
+}
+
+static std::vector<float> runRack(rdw::FxParams p, std::vector<float> in, double sr, double bpm = 140.0)
+{
+    rdw::FxRack rack;
+    rack.prepare(sr);
+    rack.setTempo(bpm);
+    rack.setParams(p);
+    auto l = in, r = in;
+    for (size_t i = 0; i < l.size(); i += 64)
+    {
+        const int m = int(std::min<size_t>(64, l.size() - i));
+        rack.process(l.data() + i, r.data() + i, m);
+    }
+    return l;
+}
+
+static void testFx()
+{
+    std::printf("Efectos\n");
+    const double sr = 48000.0;
+
+    // Apagados: la señal pasa idéntica
+    rdw::FxParams off;
+    const auto in = sine(220, sr, 4096);
+    const auto same = runRack(off, in, sr);
+    CHECK(same == in, "con todos los efectos apagados la señal no cambia");
+
+    // Cada efecto solo: suena, es finito y no se pasa de rango
+    const char* names[10] = {"Distorsión", "OTT", "EQ", "Filtro", "Shift", "Chorus", "Flanger", "Phaser", "Delay", "Reverb"};
+    for (int fx = 0; fx < 10; ++fx)
+    {
+        rdw::FxParams p;
+        bool* on[10] = {&p.dist.on, &p.ott.on, &p.eq.on, &p.flt.on, &p.shift.on,
+                        &p.chorus.on, &p.flanger.on, &p.phaser.on, &p.delay.on, &p.reverb.on};
+        *on[fx] = true;
+        p.eq.low = 6.0f;
+        p.eq.high = -6.0f;
+        p.shift.hz = 50.0f;
+        p.delay.mix = 0.5f;
+        p.reverb.mix = 0.5f;
+        p.flt.cutoff = 1000.0f;
+        const auto out = runRack(p, sine(110, sr, 48000), sr);
+        const double r = rmsOf(out);
+        std::printf("  %-10s RMS %.3f\n", names[fx], r);
+        CHECK(allFinite(out, 4.0f) && r > 0.01, "el efecto suena y es finito");
+    }
+
+    // Distorsión: ninguna de las tres curvas pasa de ±0.3 (nivel nominal) con drive máximo
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        rdw::FxParams p;
+        p.dist.on = true;
+        p.dist.mode = mode;
+        p.dist.drive = 1.0f;
+        const auto out = runRack(p, sine(220, sr, 8192, 0.3f), sr);
+        float pk = 0.0f;
+        for (float x : out)
+            pk = std::max(pk, std::abs(x));
+        CHECK(pk <= 0.3f * 1.05f, "la distorsión no pasa del nivel nominal");
+    }
+
+    // Shift: +100 Hz mueve un tono de 1000 Hz a 1100 Hz y rechaza la banda opuesta
+    {
+        rdw::FxParams p;
+        p.shift.on = true;
+        p.shift.hz = 100.0f;
+        const auto out = tail(runRack(p, sine(1000, sr, 48000), sr));
+        const double up = tone(out, 1100, sr), down = tone(out, 900, sr), orig = tone(out, 1000, sr);
+        std::printf("  Shift +100: 1100 Hz %.3f, 900 Hz %.4f, 1000 Hz %.4f\n", up, down, orig);
+        CHECK(up > 0.2 && up > 10.0 * down, "el Shift sube la frecuencia y rechaza la banda contraria");
+        p.shift.hz = -100.0f;
+        const auto o2 = tail(runRack(p, sine(1000, sr, 48000), sr));
+        CHECK(tone(o2, 900, sr) > 10.0 * tone(o2, 1100, sr), "el Shift negativo la baja");
+    }
+
+    // Delay: un impulso vuelve a 1/4 de negra a 120 BPM = 0.5 s (aquí 1/4 = índice 3 = 1 negra = 0.5 s)
+    {
+        rdw::FxParams p;
+        p.delay.on = true;
+        p.delay.div = 3;
+        p.delay.fb = 0.0f;
+        p.delay.mix = 1.0f;
+        std::vector<float> imp(static_cast<size_t>(sr), 0.0f);
+        imp[0] = 0.3f;
+        const auto out = runRack(p, imp, sr, 120.0);
+        size_t idx = 1;
+        for (size_t i = 100; i < out.size(); ++i)
+            if (std::abs(out[i]) > std::abs(out[idx]) || idx == 1)
+                idx = i;
+        std::printf("  eco en la muestra %zu (esperado ~24000)\n", idx);
+        CHECK(std::abs(double(idx) - 24000.0) < 200.0, "el delay respeta el tempo");
+    }
+
+    // Reverb: la cola decae y termina siendo finita
+    {
+        rdw::FxParams p;
+        p.reverb.on = true;
+        p.reverb.mix = 1.0f;
+        p.reverb.size = 0.8f;
+        std::vector<float> imp(static_cast<size_t>(sr * 4), 0.0f);
+        imp[0] = 0.3f;
+        const auto out = runRack(p, imp, sr);
+        std::vector<float> early(out.begin() + 4800, out.begin() + 4800 + 9600), late(out.end() - 9600, out.end());
+        std::printf("  reverb: temprano %.4f, final %.5f\n", rmsOf(early), rmsOf(late));
+        CHECK(rmsOf(early) > 0.001 && rmsOf(late) < rmsOf(early), "la reverb decae");
+    }
+
+    // Orden: invertir el orden de Distorsión y Filtro cambia el resultado
+    {
+        rdw::FxParams p;
+        p.dist.on = true;
+        p.dist.drive = 0.8f;
+        p.flt.on = true;
+        p.flt.cutoff = 600.0f;
+        const auto in2 = sine(300, sr, 8192, 0.3f);
+        const auto a = runRack(p, in2, sr);
+        p.order = {{3, 1, 2, 0, 4, 5, 6, 7, 8, 9}};
+        const auto b = runRack(p, in2, sr);
+        double diff = 0.0;
+        for (size_t i = 0; i < a.size(); ++i)
+            diff += std::abs(a[i] - b[i]);
+        CHECK(diff > 1.0, "el orden de los efectos importa");
+    }
+
+    // Reposo: sin señal por más de 8 s el rack dice que no hay nada que procesar
+    {
+        rdw::FxRack rack;
+        rack.prepare(sr);
+        rdw::FxParams p;
+        p.reverb.on = true;
+        rack.setParams(p);
+        std::vector<float> z(4800, 0.0f), z2(4800, 0.0f);
+        CHECK(!rack.idle(), "con un efecto encendido el rack no está en reposo al inicio");
+        for (int i = 0; i < 100 * 10; ++i)
+            rack.process(z.data(), z2.data(), 4800);
+        CHECK(rack.idle(), "sin señal durante más de 8 s el rack entra en reposo");
+        rack.setParams(rdw::FxParams{});
+        CHECK(rack.idle(), "sin efectos encendidos el rack está en reposo");
+    }
+
+    // Todo encendido y al máximo, en varias frecuencias de muestreo
+    {
+        bool ok = true;
+        for (double rate : {8000.0, 44100.0, 96000.0, 192000.0})
+        {
+            rdw::FxParams p;
+            p.dist = {true, 0, 1.0f, 1.0f};
+            p.ott = {true, 1.0f, 0.0f, 1.0f};
+            p.eq = {true, 12.0f, 12.0f, 8000.0f, 12.0f};
+            p.flt = {true, rdw::kComb, 200.0f, 1.0f, 1.0f};
+            p.shift = {true, 1000.0f, 1.0f};
+            p.chorus = {true, 1.0f, 1.0f, 1.0f};
+            p.flanger = {true, 1.0f, 1.0f, 1.0f, 1.0f};
+            p.phaser = {true, 1.0f, 1.0f, 1.0f, 1.0f};
+            p.delay = {true, 6, 1.0f, 1.0f, true};
+            p.reverb = {true, 1.0f, 0.0f, 1.0f};
+            const auto out = runRack(p, noiseBuf(int(rate), 7, 0.3f), rate, 40.0);
+            ok = ok && allFinite(out, 1000.0f);
+        }
+        CHECK(ok, "con todos los efectos al máximo la salida es finita");
+    }
+}
+
 int main()
 {
     testBank();
@@ -426,6 +830,10 @@ int main()
     testExtremes();
     testAliasing();
     testPhase2();
+    testFilters();
+    testFilterInEngine();
+    testLfo();
+    testFx();
     if (g_failures == 0)
         std::printf("\nTodas las pruebas pasaron.\n");
     else
