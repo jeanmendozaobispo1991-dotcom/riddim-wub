@@ -29,6 +29,13 @@ inline const juce::Colour grey{0xff94a3b8};
 inline const juce::Colour red{0xfffb7185};
 } // namespace col
 
+// Color de cada fuente de modulación (0-2 LFO, 3 ENV, 4 Velocity, 5 Mod wheel, 6-7 Macros)
+inline juce::Colour srcColour(int src)
+{
+    const juce::Colour c[8] = {col::pink, col::cyan, col::yellow, col::orange, col::grey, col::red, col::violet, col::teal};
+    return c[juce::jlimit(0, 7, src)];
+}
+
 inline juce::Font boldFont(float height, float kerning = 0.0f)
 {
     juce::Font f(juce::FontOptions(height, juce::Font::bold));

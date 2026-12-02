@@ -17,20 +17,19 @@ void RiddimWubEditor::Content::paint(juce::Graphics& g)
 }
 
 RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), preset(U("Preset: Init   ▾")), oscPage(p.apvts),
-      mixPage(p.apvts),
-      fxPage(U("EFECTOS"),
-             U("Rack de 10 efectos: Distorsión, OTT, EQ, Filtro, Shift, Chorus, Flanger, Phaser, Delay y Reverb.\nLlega en la fase 5."),
-             U("PRÓXIMAMENTE · FASE 5")),
-      modPage(U("MOD"), U("Los 3 LFO en grande, la envolvente y la lista de modulaciones.\nLlega en las fases 3 y 4."),
-              U("PRÓXIMAMENTE · FASE 3")),
-      globalPage(p.apvts), dock(p.apvts)
+    : AudioProcessorEditor(&p), proc(p), oscPage(p.apvts), mixPage(p), fxPage(p), modPage(p), globalPage(p), dock(p)
 {
     setLookAndFeel(&laf);
     addAndMakeVisible(content);
 
-    preset.setEnabled(false);
+    prevPreset.setButtonText(U("◀"));
+    nextPreset.setButtonText(U("▶"));
+    prevPreset.onClick = [this] { stepPreset(-1); };
+    nextPreset.onClick = [this] { stepPreset(1); };
+    preset.onClick = [this] { showPresetMenu(); };
+    content.addAndMakeVisible(prevPreset);
     content.addAndMakeVisible(preset);
+    content.addAndMakeVisible(nextPreset);
 
     const char* names[5] = {"OSC", "MEZCLA", "EFECTOS", "MOD", "GLOBAL"};
     for (int i = 0; i < 5; ++i)
@@ -50,7 +49,6 @@ RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
 
     master.setSliderStyle(juce::Slider::LinearHorizontal);
     master.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
-    master.setDoubleClickReturnValue(true, 0.75);
     content.addAndMakeVisible(master);
     masterAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "master", master);
 
@@ -65,6 +63,8 @@ RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
 
     tabs[0]->setToggleState(true, juce::dontSendNotification);
     showTab(0);
+    updatePresetText();
+    proc.addChangeListener(this);
 
     setResizable(true, true);
     setResizeLimits(560, 430, 2240, 1720);
@@ -74,7 +74,18 @@ RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
 
 RiddimWubEditor::~RiddimWubEditor()
 {
+    proc.removeChangeListener(this);
     setLookAndFeel(nullptr);
+}
+
+void RiddimWubEditor::changeListenerCallback(juce::ChangeBroadcaster*)
+{
+    updatePresetText();
+}
+
+void RiddimWubEditor::updatePresetText()
+{
+    preset.setButtonText(proc.currentPresetName() + U("   ▾"));
 }
 
 void RiddimWubEditor::showTab(int index)
@@ -83,6 +94,70 @@ void RiddimWubEditor::showTab(int index)
     for (int i = 0; i < 5; ++i)
         pages[i]->setVisible(i == index);
     dock.setVisible(index != 3); // la pestaña MOD ya muestra LFO y envolvente en grande
+}
+
+// ---------------------------------------------------------------- presets
+void RiddimWubEditor::showPresetMenu()
+{
+    juce::PopupMenu menu;
+    const auto factory = proc.factoryPresetNames();
+    const auto cur = proc.currentPresetName();
+    for (int i = 0; i < factory.size(); ++i)
+        menu.addItem(100 + i, factory[i], true, factory[i] == cur);
+
+    const auto user = proc.userPresetFiles();
+    if (!user.isEmpty())
+    {
+        menu.addSeparator();
+        for (int i = 0; i < user.size(); ++i)
+            menu.addItem(1000 + i, user[i].getFileNameWithoutExtension(), true, user[i].getFileNameWithoutExtension() == cur);
+    }
+    menu.addSeparator();
+    menu.addItem(1, U("Guardar como..."));
+    menu.addItem(2, "Restablecer (Init)");
+
+    juce::Component::SafePointer<RiddimWubEditor> self(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&preset), [self, user](int r) {
+        if (self == nullptr || r == 0)
+            return;
+        if (r == 1)
+            self->askSavePreset();
+        else if (r == 2)
+            self->proc.resetToDefaults();
+        else if (r >= 1000)
+            self->proc.loadUserPreset(user[r - 1000]);
+        else
+            self->proc.loadFactoryPreset(r - 100);
+    });
+}
+
+void RiddimWubEditor::stepPreset(int direction)
+{
+    const auto factory = proc.factoryPresetNames();
+    const auto user = proc.userPresetFiles();
+    juce::StringArray all = factory;
+    for (const auto& f : user)
+        all.add(f.getFileNameWithoutExtension());
+    int i = all.indexOf(proc.currentPresetName());
+    i = (i < 0 ? 0 : i + direction + all.size()) % all.size();
+    if (i < factory.size())
+        proc.loadFactoryPreset(i);
+    else
+        proc.loadUserPreset(user[i - factory.size()]);
+}
+
+void RiddimWubEditor::askSavePreset()
+{
+    auto* w = new juce::AlertWindow(U("Guardar preset"), U("Nombre del preset:"), juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor("name", proc.currentPresetName());
+    w->addButton("Guardar", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    w->addButton("Cancelar", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<RiddimWubEditor> self(this);
+    w->enterModalState(true, juce::ModalCallbackFunction::create([self, w](int result) {
+                           if (result == 1 && self != nullptr)
+                               self->proc.saveUserPreset(w->getTextEditorContents("name"));
+                       }),
+                       true);
 }
 
 void RiddimWubEditor::paint(juce::Graphics& g)
@@ -95,17 +170,19 @@ void RiddimWubEditor::resized()
     content.setTransform(juce::AffineTransform::scale(float(getWidth()) / float(kW)));
     content.setBounds(0, 0, kW, kH);
 
-    preset.setBounds(190, 16, 230, 44);
-    int x = 450;
+    prevPreset.setBounds(170, 16, 26, 44);
+    preset.setBounds(198, 16, 202, 44);
+    nextPreset.setBounds(402, 16, 26, 44);
+    int x = 444;
     for (auto* t : tabs)
     {
-        t->setBounds(x, 16, 86, 44);
-        x += 92;
+        t->setBounds(x, 16, 80, 44);
+        x += 86;
     }
-    masterLabel.setBounds(850, 16, 60, 44);
-    master.setBounds(914, 16, 190, 44);
+    masterLabel.setBounds(876, 16, 56, 44);
+    master.setBounds(936, 16, 168, 44);
 
     for (auto* pg : pages)
-        pg->setBounds(16, 72, kW - 32, 570);
+        pg->setBounds(16, 72, kW - 32, pg == &modPage ? 772 : 570); // MOD ocupa también el sitio del panel inferior
     dock.setBounds(16, 654, kW - 32, 190);
 }

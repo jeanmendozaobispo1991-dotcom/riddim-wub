@@ -46,11 +46,13 @@ static std::vector<float> renderNote(double sr, int note, int n, const rdw::Para
 
 // Energía fuera de los armónicos respecto a la energía de los armónicos, en dB.
 // Un valor muy negativo significa poco aliasing o ruido de interpolación.
-static double inharmonicDb(double sr, int note, float pos)
+static double inharmonicDb(double sr, int note, float pos, float w1 = 0.0f, float w2 = 0.0f)
 {
     constexpr int N = 65536;
     auto p = cleanParams();
     p.oscPos = pos;
+    p.warpA1 = w1;
+    p.warpA2 = w2;
     const auto x = renderNote(sr, note, N, p);
 
     std::vector<std::complex<double>> a(N);
@@ -818,6 +820,52 @@ static void testFx()
     }
 }
 
+static void testWarp()
+{
+    std::printf("Warp (Bend y Sync)\n");
+    std::vector<float> l, r, l2, r2;
+    auto p = cleanParams();
+    renderStereoNote(48000.0, 45, 4096, p, l, r);
+    p.warpA1 = 0.6f;
+    renderStereoNote(48000.0, 45, 4096, p, l2, r2);
+    double d1 = 0.0;
+    for (size_t i = 0; i < l.size(); ++i)
+        d1 += std::abs(l[i] - l2[i]);
+    p.warpA1 = 0.0f;
+    p.warpA2 = 0.6f;
+    renderStereoNote(48000.0, 45, 4096, p, l2, r2);
+    double d2 = 0.0;
+    for (size_t i = 0; i < l.size(); ++i)
+        d2 += std::abs(l[i] - l2[i]);
+    CHECK(d1 > 1.0 && d2 > 1.0, "Bend y Sync cambian la forma de onda");
+
+    // Aliasing con warp: peor caso medido en notas medias y agudas
+    double worst = -200.0;
+    for (int note : {36, 48, 60, 72, 84})
+        for (float w : {0.3f, 1.0f})
+        {
+            const double a = inharmonicDb(48000.0, note, 0.5f, w, 0.0f), b = inharmonicDb(48000.0, note, 0.5f, 0.0f, w);
+            worst = std::max(worst, std::max(a, b));
+        }
+    std::printf("  peor ruido inarmónico con warp: %.1f dB\n", worst);
+    CHECK(worst < -25.0, "el warp no llena el espectro de aliasing (límite documentado: -25 dB en notas agudas)");
+
+    rdw::Params e;
+    e.warpA1 = e.warpA2 = e.warpB1 = e.warpB2 = 1.0f;
+    e.voices = e.bVoices = 7;
+    e.detune = e.bDetune = 1.0f;
+    e.oscLevel = e.bLevel = 1.0f;
+    e.master = 1.0f;
+    bool ok = true;
+    for (double sr : {8000.0, 48000.0, 192000.0})
+        for (int note : {0, 60, 127})
+        {
+            renderStereoNote(sr, note, 4096, e, l, r);
+            ok = ok && allFinite(l, 1.0f);
+        }
+    CHECK(ok, "con el warp al máximo la salida es finita");
+}
+
 int main()
 {
     testBank();
@@ -834,6 +882,7 @@ int main()
     testFilterInEngine();
     testLfo();
     testFx();
+    testWarp();
     if (g_failures == 0)
         std::printf("\nTodas las pruebas pasaron.\n");
     else

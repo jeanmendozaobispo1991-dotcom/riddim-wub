@@ -34,6 +34,7 @@ struct Params
     int voices = 3;         // 1..7
     float detune = 0.22f;   // 0..1 (hasta 60 cents)
     float blend = 0.7f;     // 0..1 volumen de las voces laterales
+    float warpA1 = 0.0f, warpA2 = 0.0f; // 0..1 Bend y Sync
     OscTune tuneA;
 
     // Osc B (nivel 0 por defecto: no cambia el sonido de la fase 1)
@@ -42,6 +43,7 @@ struct Params
     int bVoices = 1;
     float bDetune = 0.22f;
     float bBlend = 0.7f;
+    float warpB1 = 0.0f, warpB2 = 0.0f;
     OscTune tuneB;
 
     // Sub y ruido
@@ -172,14 +174,47 @@ public:
         }
     }
 
-    float process(const WavetableBank& bank, double baseInc, float pos) noexcept
+    // warp1 = Bend (curva la fase), warp2 = Sync (repite el ciclo dentro del ciclo). Ambos 0..1
+    float process(const WavetableBank& bank, double baseInc, float pos, float warp1 = 0.0f, float warp2 = 0.0f) noexcept
     {
         float sum = 0.0f;
+        const double sync = 1.0 + 7.0 * double(warp2), bend = 1.0 + 3.0 * double(warp1);
+        const double slope = sync * bend; // cuánto se acelera la fase: decide el mipmap
         for (int i = 0; i < voices_; ++i)
         {
             const double inc = std::min(baseInc * ratio_[size_t(i)], 0.49);
             double& ph = phase_[size_t(i)];
-            sum += gain_[size_t(i)] * readWavetable(bank, ph, inc, pos);
+            double wp = ph;
+            if (warp2 > 0.0f)
+            {
+                wp *= sync;
+                wp -= std::floor(wp);
+            }
+            if (warp1 > 0.0f)
+                wp = std::pow(wp, bend);
+            const double mipInc = std::min(inc * slope, 0.49);
+            float v = readWavetable(bank, wp, mipInc, pos);
+            // Sync con ratio no entero: al reiniciar el ciclo la onda da un salto. Se suaviza con polyBLEP
+            if (warp2 > 0.0f && (ph < inc || ph > 1.0 - inc))
+            {
+                double endPhase = sync - std::floor(sync); // fase de la onda justo antes del reinicio
+                if (warp1 > 0.0f)
+                    endPhase = std::pow(endPhase, bend);
+                const float jump = readWavetable(bank, 0.0, mipInc, pos) - readWavetable(bank, endPhase, mipInc, pos);
+                double t, blep;
+                if (ph < inc)
+                {
+                    t = ph / inc;
+                    blep = t + t - t * t - 1.0;
+                }
+                else
+                {
+                    t = (ph - 1.0) / inc;
+                    blep = t * t + t + t + 1.0;
+                }
+                v += 0.5f * jump * float(blep);
+            }
+            sum += gain_[size_t(i)] * v;
             ph += inc;
             if (ph >= 1.0)
                 ph -= 1.0;
@@ -202,7 +237,7 @@ public:
         sr_ = std::max(8000.0, sampleRate);
         invSr_ = 1.0 / sr_;
         env_.prepare(sr_);
-        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_})
+        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_})
             sm->prepare(sr_);
         for (auto& sm : pan_)
             sm.prepare(sr_);
@@ -210,6 +245,10 @@ public:
         master_.snap(p_.master);
         posA_.snap(p_.oscPos);
         posB_.snap(p_.bPos);
+        wA1_.snap(p_.warpA1);
+        wA2_.snap(p_.warpA2);
+        wB1_.snap(p_.warpB1);
+        wB2_.snap(p_.warpB2);
         lvA_.snap(target(0, p_.oscLevel));
         lvB_.snap(target(1, p_.bLevel));
         lvS_.snap(target(2, p_.subLevel));
@@ -236,6 +275,10 @@ public:
         master_.setTarget(p.master);
         posA_.setTarget(p.oscPos);
         posB_.setTarget(p.bPos);
+        wA1_.setTarget(p.warpA1);
+        wA2_.setTarget(p.warpA2);
+        wB1_.setTarget(p.warpB1);
+        wB2_.setTarget(p.warpB2);
         lvA_.setTarget(target(0, p.oscLevel));
         lvB_.setTarget(target(1, p.bLevel));
         lvS_.setTarget(target(2, p.subLevel));
@@ -351,12 +394,13 @@ private:
 
                 const float la = lvA_.next(), lb = lvB_.next(), ls = lvS_.next(), ln = lvN_.next();
                 const float pa = posA_.next(), pb = posB_.next();
+                const float a1 = wA1_.next(), a2 = wA2_.next(), b1 = wB1_.next(), b2 = wB2_.next();
 
                 float sa = 0.0f, sb = 0.0f, ss = 0.0f, sn = 0.0f;
                 if (!lvA_.silent())
-                    sa = la * unisonA_.process(bank_, std::min(inc * tuneA_, 0.49), pa);
+                    sa = la * unisonA_.process(bank_, std::min(inc * tuneA_, 0.49), pa, a1, a2);
                 if (!lvB_.silent())
-                    sb = lb * unisonB_.process(bank_, std::min(inc * tuneB_, 0.49), pb);
+                    sb = lb * unisonB_.process(bank_, std::min(inc * tuneB_, 0.49), pb, b1, b2);
                 if (!lvS_.silent())
                     ss = ls * float(std::sin(2.0 * kPi * subPhase_));
                 subPhase_ += inc * subMul_;
@@ -485,7 +529,7 @@ private:
     std::array<float, kChunk> mainL_{}, mainR_{}, subL_{}, subR_{}, tmpL_{}, tmpR_{}, scratchR_{};
     UnisonOsc unisonA_, unisonB_;
     Adsr env_;
-    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_;
+    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_;
     std::array<Smoother, 4> pan_;
     Params p_;
     Rng rng_;

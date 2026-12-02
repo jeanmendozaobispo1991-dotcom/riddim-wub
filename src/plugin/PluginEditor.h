@@ -2,9 +2,12 @@
 #include "PluginProcessor.h"
 #include "ui/Look.h"
 #include "ui/Pages.h"
+#include "ui/Screens.h"
 
 // Interfaz de RIDDIM·WUB: lienzo fijo de 1120×860 que se escala al tamaño de la ventana.
-class RiddimWubEditor : public juce::AudioProcessorEditor
+class RiddimWubEditor : public juce::AudioProcessorEditor,
+                        public juce::DragAndDropContainer,
+                        private juce::ChangeListener
 {
 public:
     explicit RiddimWubEditor(RiddimWubProcessor&);
@@ -20,7 +23,12 @@ private:
         void paint(juce::Graphics&) override;
     };
 
+    void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void showTab(int index);
+    void showPresetMenu();
+    void stepPreset(int direction);
+    void askSavePreset();
+    void updatePresetText();
 
     static constexpr int kW = 1120, kH = 860;
 
@@ -28,7 +36,7 @@ private:
     RiddimWubProcessor& proc;
     Content content;
 
-    juce::TextButton preset;
+    juce::TextButton preset, prevPreset, nextPreset;
     juce::OwnedArray<juce::TextButton> tabs;
     juce::Label masterLabel;
     juce::Slider master;
@@ -36,7 +44,8 @@ private:
 
     rdw::ui::OscPage oscPage;
     rdw::ui::MixPage mixPage;
-    rdw::ui::PlaceholderPage fxPage, modPage;
+    rdw::ui::FxPage fxPage;
+    rdw::ui::ModPage modPage;
     rdw::ui::GlobalPage globalPage;
     rdw::ui::Dock dock;
     juce::Component* pages[5] = {};

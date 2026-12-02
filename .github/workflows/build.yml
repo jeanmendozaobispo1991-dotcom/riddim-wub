@@ -41,6 +41,28 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRDW_BUILD_TESTS=OFF
       - name: Compilar
         run: cmake --build build --config Release --parallel
+      - name: Validar con pluginval (nivel 5)
+        shell: bash
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+            unzip -q pv.zip
+            PV=./pluginval.exe
+          else
+            curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+            unzip -q pv.zip
+            PV=./pluginval.app/Contents/MacOS/pluginval
+          fi
+          "$PV" --strictness-level 5 --timeout-ms 180000 --validate "build/RiddimWub_artefacts/Release/VST3/Riddim Wub.vst3" 2>&1 | tee pluginval.log
+      - name: Guardar el informe de pluginval
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pluginval-${{ runner.os }}
+          path: pluginval.log
+          if-no-files-found: ignore
       - name: Guardar el VST3
         uses: actions/upload-artifact@v4
         with:

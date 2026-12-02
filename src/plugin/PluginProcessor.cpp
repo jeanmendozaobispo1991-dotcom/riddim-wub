@@ -3,165 +3,232 @@
 
 namespace
 {
-using juce::NormalisableRange;
 using juce::ParameterID;
 
-// Los IDs nunca se renombran: romperían los proyectos guardados. El número es la versión.
-constexpr int kVer = 1;
+constexpr int kVer = 1; // versión de los IDs: nunca se cambia, rompería los proyectos guardados
 
-std::unique_ptr<juce::AudioParameterFloat> makeFloat(const char* id, const char* name, NormalisableRange<float> r, float def,
-                                                     const char* suffix = "")
+struct Def
 {
-    // Los textos están en UTF-8. Un const char* se leería como Latin-1 y "ó" saldría como "Ã³".
-    return std::make_unique<juce::AudioParameterFloat>(
-        ParameterID{id, kVer}, juce::String::fromUTF8(name), r, def,
-        juce::AudioParameterFloatAttributes().withLabel(juce::String::fromUTF8(suffix)));
-}
+    const char* id;
+    const char* name;
+    char kind;
+    float mn, mx, df, sk, st;
+    const char* suffix;
+    bool mod;
+};
+
+constexpr Def kDefs[] = {
+#define X(id, name, kind, mn, mx, df, sk, st, suf, mod) {#id, name, kind, mn, mx, df, sk, st, suf, mod},
+    RDW_PARAMS(X)
+#undef X
+};
+static_assert(sizeof(kDefs) / sizeof(kDefs[0]) == size_t(pid::COUNT), "tabla de parámetros incompleta");
+
+bool isLfoRate(int d) { return d == pid::lfo1_rate || d == pid::lfo2_rate || d == pid::lfo3_rate; }
+
+const char* const kSourceNames[rdw::kNumModSources] = {"LFO 1", "LFO 2", "LFO 3", "ENV", "VELOCITY", "MOD WHEEL", "MACRO 1", "MACRO 2"};
 } // namespace
 
+// ---------------------------------------------------------------- parámetros
 juce::AudioProcessorValueTreeState::ParameterLayout RiddimWubProcessor::createLayout()
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    const rdw::Params d; // valores por defecto del motor
-
-    layout.add(makeFloat("master", "Master", {0.0f, 1.0f}, d.master));
-    layout.add(makeFloat("glide_ms", "Glide", {0.0f, 500.0f, 0.01f, 0.4f}, d.glideMs, " ms"));
-    layout.add(std::make_unique<juce::AudioParameterBool>(ParameterID{"legato", kVer}, "Legato", d.legato));
-
-    layout.add(makeFloat("oscA_pos", "Osc A Posición", {0.0f, 1.0f}, d.oscPos));
-    layout.add(makeFloat("oscA_level", "Osc A Nivel", {0.0f, 1.0f}, d.oscLevel));
-    layout.add(std::make_unique<juce::AudioParameterInt>(ParameterID{"oscA_voices", kVer}, "Osc A Voces", 1,
-                                                         rdw::UnisonOsc::kMaxVoices, d.voices));
-    layout.add(makeFloat("oscA_detune", "Osc A Detune", {0.0f, 1.0f}, d.detune));
-    layout.add(makeFloat("oscA_blend", "Osc A Blend", {0.0f, 1.0f}, d.blend));
-
-    const auto addTune = [&](const char* pre, const char* label, const rdw::OscTune& t) {
-        const juce::String id(pre), nm(label);
-        layout.add(std::make_unique<juce::AudioParameterInt>(ParameterID{id + "_oct", kVer},
-                                                             juce::String::fromUTF8((nm + " Octava").toRawUTF8()), -4, 4, t.oct));
-        layout.add(std::make_unique<juce::AudioParameterInt>(ParameterID{id + "_semi", kVer},
-                                                             juce::String::fromUTF8((nm + " Semitonos").toRawUTF8()), -12, 12, t.semi));
-        layout.add(makeFloat((id + "_fine").toRawUTF8(), (nm + " Fino").toRawUTF8(), {-100.0f, 100.0f, 0.01f}, t.fine, " ct"));
-        layout.add(makeFloat((id + "_phase").toRawUTF8(), (nm + " Fase").toRawUTF8(), {0.0f, 1.0f}, t.phase));
-        layout.add(makeFloat((id + "_rand").toRawUTF8(), (nm + " Rand").toRawUTF8(), {0.0f, 1.0f}, t.rand));
-    };
-    addTune("oscA", "Osc A", d.tuneA);
-
-    layout.add(makeFloat("oscB_pos", "Osc B Posición", {0.0f, 1.0f}, d.bPos));
-    layout.add(makeFloat("oscB_level", "Osc B Nivel", {0.0f, 1.0f}, d.bLevel));
-    layout.add(std::make_unique<juce::AudioParameterInt>(ParameterID{"oscB_voices", kVer}, "Osc B Voces", 1,
-                                                         rdw::UnisonOsc::kMaxVoices, d.bVoices));
-    layout.add(makeFloat("oscB_detune", "Osc B Detune", {0.0f, 1.0f}, d.bDetune));
-    layout.add(makeFloat("oscB_blend", "Osc B Blend", {0.0f, 1.0f}, d.bBlend));
-    addTune("oscB", "Osc B", d.tuneB);
-
-    layout.add(makeFloat("sub_level", "Sub Nivel", {0.0f, 1.0f}, d.subLevel));
-    layout.add(std::make_unique<juce::AudioParameterInt>(ParameterID{"sub_oct", kVer}, "Sub Octava", 1, 2, d.subOct));
-    layout.add(makeFloat("noise_level", "Ruido Nivel", {0.0f, 1.0f}, d.noiseLevel));
-    layout.add(makeFloat("noise_tone", "Ruido Tono", {0.0f, 1.0f}, d.noiseTone));
-
-    const char* src[4] = {"a", "b", "sub", "noise"};
-    const char* srcName[4] = {"Osc A", "Osc B", "Sub", "Ruido"};
-    for (int i = 0; i < 4; ++i)
+    for (const auto& d : kDefs)
     {
-        layout.add(makeFloat((juce::String("mix_pan_") + src[i]).toRawUTF8(), (juce::String(srcName[i]) + " Pan").toRawUTF8(),
-                             {-1.0f, 1.0f}, d.pan[size_t(i)]));
-        layout.add(std::make_unique<juce::AudioParameterBool>(ParameterID{juce::String("mix_mute_") + src[i], kVer},
-                                                              juce::String::fromUTF8((juce::String(srcName[i]) + " Mute").toRawUTF8()),
-                                                              d.mute[size_t(i)]));
+        // Los textos están en UTF-8. Un const char* se leería como Latin-1 y "ó" saldría como "Ã³".
+        const auto name = juce::String::fromUTF8(d.name);
+        if (d.kind == 'F')
+            layout.add(std::make_unique<juce::AudioParameterFloat>(
+                ParameterID{d.id, kVer}, name, juce::NormalisableRange<float>(d.mn, d.mx, d.st, d.sk), d.df,
+                juce::AudioParameterFloatAttributes().withLabel(juce::String::fromUTF8(d.suffix))));
+        else if (d.kind == 'I')
+            layout.add(std::make_unique<juce::AudioParameterInt>(ParameterID{d.id, kVer}, name, int(d.mn), int(d.mx), int(d.df)));
+        else
+            layout.add(std::make_unique<juce::AudioParameterBool>(ParameterID{d.id, kVer}, name, d.df > 0.5f));
     }
-
-    layout.add(makeFloat("amp_attack_ms", "Ataque", {0.0f, 200.0f, 0.01f, 0.4f}, d.attackMs, " ms"));
-    layout.add(makeFloat("amp_decay_ms", "Decay", {5.0f, 2000.0f, 0.01f, 0.4f}, d.decayMs, " ms"));
-    layout.add(makeFloat("amp_sustain", "Sustain", {0.0f, 1.0f}, d.sustain));
-    layout.add(makeFloat("amp_release_ms", "Release", {5.0f, 2000.0f, 0.01f, 0.4f}, d.releaseMs, " ms"));
     return layout;
+}
+
+const char* RiddimWubProcessor::paramId(int index) { return kDefs[index].id; }
+
+int RiddimWubProcessor::indexOf(const juce::String& id)
+{
+    for (int i = 0; i < pid::COUNT; ++i)
+        if (id == kDefs[i].id)
+            return i;
+    return -1;
+}
+
+bool RiddimWubProcessor::isModulatable(int dest)
+{
+    return dest >= 0 && dest < pid::COUNT && (kDefs[dest].mod || isLfoRate(dest));
+}
+
+const char* RiddimWubProcessor::sourceName(int src)
+{
+    return (src >= 0 && src < rdw::kNumModSources) ? kSourceNames[src] : "";
 }
 
 RiddimWubProcessor::RiddimWubProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       apvts(*this, nullptr, "RIDDIMWUB", createLayout())
 {
-    const auto get = [this](const juce::String& id) { return apvts.getRawParameterValue(id); };
-    auto& q = ptr_;
-    q.master = get("master");
-    q.glide = get("glide_ms");
-    q.legato = get("legato");
-    q.aPos = get("oscA_pos");
-    q.aLevel = get("oscA_level");
-    q.aVoices = get("oscA_voices");
-    q.aDetune = get("oscA_detune");
-    q.aBlend = get("oscA_blend");
-    q.aOct = get("oscA_oct");
-    q.aSemi = get("oscA_semi");
-    q.aFine = get("oscA_fine");
-    q.aPhase = get("oscA_phase");
-    q.aRand = get("oscA_rand");
-    q.bPos = get("oscB_pos");
-    q.bLevel = get("oscB_level");
-    q.bVoices = get("oscB_voices");
-    q.bDetune = get("oscB_detune");
-    q.bBlend = get("oscB_blend");
-    q.bOct = get("oscB_oct");
-    q.bSemi = get("oscB_semi");
-    q.bFine = get("oscB_fine");
-    q.bPhase = get("oscB_phase");
-    q.bRand = get("oscB_rand");
-    q.sub = get("sub_level");
-    q.subOct = get("sub_oct");
-    q.noiseLevel = get("noise_level");
-    q.noiseTone = get("noise_tone");
-    const char* src[4] = {"a", "b", "sub", "noise"};
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < pid::COUNT; ++i)
     {
-        q.pan[i] = get(juce::String("mix_pan_") + src[i]);
-        q.mute[i] = get(juce::String("mix_mute_") + src[i]);
+        ptr_[size_t(i)] = apvts.getRawParameterValue(kDefs[i].id);
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(apvts.getParameter(kDefs[i].id)))
+            range_[size_t(i)] = rp->getNormalisableRange();
     }
-    q.attack = get("amp_attack_ms");
-    q.decay = get("amp_decay_ms");
-    q.sustain = get("amp_sustain");
-    q.release = get("amp_release_ms");
+    for (auto& l : shapes_)
+        for (auto& v : l)
+            v.store(0.0f);
+    for (auto& a : live_)
+        a.store(0.0f);
+    for (auto& a : livePhase_)
+        a.store(0.0f);
+    for (int i = 0; i < 10; ++i)
+        order_[size_t(i)].store(i);
+    for (int i = 0; i < 3; ++i)
+        fillShapePreset(i, i == 0 ? 0 : (i == 1 ? 1 : 3));
+    for (int i = 0; i < 3; ++i)
+        ms_.lfo[size_t(i)].setTable(shapes_[size_t(i)].data());
+    engine_.setFx(&fx_);
 }
 
-rdw::Params RiddimWubProcessor::readParams() const noexcept
+// ---------------------------------------------------------------- lectura y modulación
+void RiddimWubProcessor::readBase(float* v) const noexcept
 {
-    const auto& q = ptr_;
-    const auto i = [](const std::atomic<float>* a) { return int(std::lround(a->load())); };
-    rdw::Params p;
-    p.master = q.master->load();
-    p.glideMs = q.glide->load();
-    p.legato = q.legato->load() > 0.5f;
-    p.oscPos = q.aPos->load();
-    p.oscLevel = q.aLevel->load();
-    p.voices = i(q.aVoices);
-    p.detune = q.aDetune->load();
-    p.blend = q.aBlend->load();
-    p.tuneA = {i(q.aOct), i(q.aSemi), q.aFine->load(), q.aPhase->load(), q.aRand->load()};
-    p.bPos = q.bPos->load();
-    p.bLevel = q.bLevel->load();
-    p.bVoices = i(q.bVoices);
-    p.bDetune = q.bDetune->load();
-    p.bBlend = q.bBlend->load();
-    p.tuneB = {i(q.bOct), i(q.bSemi), q.bFine->load(), q.bPhase->load(), q.bRand->load()};
-    p.subLevel = q.sub->load();
-    p.subOct = i(q.subOct);
-    p.noiseLevel = q.noiseLevel->load();
-    p.noiseTone = q.noiseTone->load();
-    for (size_t k = 0; k < 4; ++k)
+    for (int i = 0; i < pid::COUNT; ++i)
+        v[i] = ptr_[size_t(i)]->load(std::memory_order_relaxed);
+}
+
+float RiddimWubProcessor::modOne(int dest, const float* base, const float* src) const noexcept
+{
+    float delta = 0.0f;
+    for (const auto& s : mod_[size_t(dest)])
     {
-        p.pan[k] = q.pan[k]->load();
-        p.mute[k] = q.mute[k]->load() > 0.5f;
+        const int sr = s.src.load(std::memory_order_relaxed);
+        if (sr >= 0)
+            delta += s.amount.load(std::memory_order_relaxed) * src[sr];
     }
-    p.attackMs = q.attack->load();
-    p.decayMs = q.decay->load();
-    p.sustain = q.sustain->load();
-    p.releaseMs = q.release->load();
+    if (delta == 0.0f)
+        return base[dest];
+    const auto& r = range_[size_t(dest)];
+    const float n = juce::jlimit(0.0f, 1.0f, r.convertTo0to1(base[dest]) + delta);
+    return r.convertFrom0to1(n);
+}
+
+void RiddimWubProcessor::applyMods(const float* base, float* out, const float* src) const noexcept
+{
+    for (int i = 0; i < pid::COUNT; ++i)
+        out[i] = (kDefs[i].mod || isLfoRate(i)) ? modOne(i, base, src) : base[i];
+}
+
+rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
+{
+    const auto I = [&](int i) { return int(std::lround(v[i])); };
+    rdw::Params p;
+    p.master = v[pid::master];
+    p.glideMs = v[pid::glide_ms];
+    p.legato = v[pid::legato] > 0.5f;
+    p.oscPos = v[pid::oscA_pos];
+    p.oscLevel = v[pid::oscA_level];
+    p.voices = I(pid::oscA_voices);
+    p.detune = v[pid::oscA_detune];
+    p.blend = v[pid::oscA_blend];
+    p.warpA1 = v[pid::oscA_warp1];
+    p.warpA2 = v[pid::oscA_warp2];
+    p.warpB1 = v[pid::oscB_warp1];
+    p.warpB2 = v[pid::oscB_warp2];
+    p.tuneA = {I(pid::oscA_oct), I(pid::oscA_semi), v[pid::oscA_fine], v[pid::oscA_phase], v[pid::oscA_rand]};
+    p.bPos = v[pid::oscB_pos];
+    p.bLevel = v[pid::oscB_level];
+    p.bVoices = I(pid::oscB_voices);
+    p.bDetune = v[pid::oscB_detune];
+    p.bBlend = v[pid::oscB_blend];
+    p.tuneB = {I(pid::oscB_oct), I(pid::oscB_semi), v[pid::oscB_fine], v[pid::oscB_phase], v[pid::oscB_rand]};
+    p.subLevel = v[pid::sub_level];
+    p.subOct = I(pid::sub_oct);
+    p.noiseLevel = v[pid::noise_level];
+    p.noiseTone = v[pid::noise_tone];
+    for (int k = 0; k < 4; ++k)
+    {
+        p.pan[size_t(k)] = v[pid::mix_pan_a + k];
+        p.mute[size_t(k)] = v[pid::mix_mute_a + k] > 0.5f;
+    }
+    const auto flt = [&](rdw::FilterParams& o, int b) {
+        o.on = v[b] > 0.5f;
+        o.type = I(b + 1);
+        o.cutoff = v[b + 2];
+        o.res = v[b + 3];
+        o.drive = v[b + 4];
+        o.mix = v[b + 5];
+        o.vowel = v[b + 6];
+    };
+    flt(p.f1, pid::flt1_on);
+    flt(p.f2, pid::flt2_on);
+    p.parallel = v[pid::flt_parallel] > 0.5f;
+    p.subDirect = v[pid::sub_direct] > 0.5f;
+    p.attackMs = v[pid::amp_attack_ms];
+    p.decayMs = v[pid::amp_decay_ms];
+    p.sustain = v[pid::amp_sustain];
+    p.releaseMs = v[pid::amp_release_ms];
     return p;
 }
 
+rdw::FxParams RiddimWubProcessor::toFx(const float* v) const noexcept
+{
+    const auto I = [&](int i) { return int(std::lround(v[i])); };
+    const auto B = [&](int i) { return v[i] > 0.5f; };
+    rdw::FxParams f;
+    f.dist = {B(pid::fx_dist_on), I(pid::fx_dist_mode), v[pid::fx_dist_drive], v[pid::fx_dist_mix]};
+    f.ott = {B(pid::fx_ott_on), v[pid::fx_ott_depth], v[pid::fx_ott_time], v[pid::fx_ott_mix]};
+    f.eq = {B(pid::fx_eq_on), v[pid::fx_eq_low], v[pid::fx_eq_mid], v[pid::fx_eq_midfreq], v[pid::fx_eq_high]};
+    f.flt = {B(pid::fx_flt_on), I(pid::fx_flt_type), v[pid::fx_flt_cutoff], v[pid::fx_flt_res], v[pid::fx_flt_mix]};
+    f.shift = {B(pid::fx_shift_on), v[pid::fx_shift_hz], v[pid::fx_shift_mix]};
+    f.chorus = {B(pid::fx_chorus_on), v[pid::fx_chorus_rate], v[pid::fx_chorus_depth], v[pid::fx_chorus_mix]};
+    f.flanger = {B(pid::fx_flanger_on), v[pid::fx_flanger_rate], v[pid::fx_flanger_depth], v[pid::fx_flanger_fb], v[pid::fx_flanger_mix]};
+    f.phaser = {B(pid::fx_phaser_on), v[pid::fx_phaser_rate], v[pid::fx_phaser_depth], v[pid::fx_phaser_fb], v[pid::fx_phaser_mix]};
+    f.delay = {B(pid::fx_delay_on), I(pid::fx_delay_div), v[pid::fx_delay_fb], v[pid::fx_delay_mix], B(pid::fx_delay_ping)};
+    f.reverb = {B(pid::fx_reverb_on), v[pid::fx_reverb_size], v[pid::fx_reverb_damp], v[pid::fx_reverb_mix]};
+    for (size_t i = 0; i < 10; ++i)
+        f.order[i] = order_[i].load(std::memory_order_relaxed);
+    return f;
+}
+
+std::array<rdw::LfoParams, 3> RiddimWubProcessor::toLfo(const float* v, const float* src) const noexcept
+{
+    std::array<rdw::LfoParams, 3> out;
+    for (int i = 0; i < 3; ++i)
+    {
+        const int b = pid::lfo1_rate + 9 * i;
+        auto& o = out[size_t(i)];
+        o.rateHz = modOne(b, v, src); // el Rate solo se mueve con Macros
+        o.sync = v[b + 1] > 0.5f;
+        o.div = int(std::lround(v[b + 2]));
+        o.dot = v[b + 3] > 0.5f;
+        o.trip = v[b + 4] > 0.5f;
+        o.mode = int(std::lround(v[b + 5]));
+        o.riseMs = v[b + 6];
+        o.delayMs = v[b + 7];
+        o.smooth = v[b + 8];
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- audio
 void RiddimWubProcessor::prepareToPlay(double sampleRate, int /*samplesPerBlock*/)
 {
-    engine_.prepare(sampleRate, readParams());
+    sampleRate_ = sampleRate;
+    float base[pid::COUNT];
+    readBase(base);
+    engine_.prepare(sampleRate, toParams(base));
+    fx_.prepare(sampleRate);
+    fx_.setParams(toFx(base));
+    ms_.prepare(sampleRate);
+    for (int i = 0; i < 3; ++i)
+        ms_.lfo[size_t(i)].setTable(shapes_[size_t(i)].data());
+    down_.reset();
 }
 
 bool RiddimWubProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -170,41 +237,120 @@ bool RiddimWubProcessor::isBusesLayoutSupported(const BusesLayout& layouts) cons
     return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
+void RiddimWubProcessor::step(const float* base, double bpm, int n, float* left, float* right) noexcept
+{
+    // Los macros que mueven el Rate del LFO se leen antes de avanzar las fuentes
+    float srcNow[rdw::kNumModSources];
+    for (int i = 0; i < rdw::kNumModSources; ++i)
+        srcNow[i] = ms_.values[size_t(i)];
+    srcNow[6] = ms_.macro[0];
+    srcNow[7] = ms_.macro[1];
+    const auto lp = toLfo(base, srcNow);
+    ms_.env.setParams(base[pid::menv_attack_ms], base[pid::menv_decay_ms], base[pid::menv_sustain], base[pid::menv_release_ms]);
+    ms_.advance(n, bpm, lp);
+
+    float v[pid::COUNT];
+    applyMods(base, v, ms_.values.data());
+    engine_.setParams(toParams(v));
+    fx_.setParams(toFx(v));
+    engine_.renderStereo(left, right, n);
+}
+
 void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    const auto t0 = juce::Time::getHighResolutionTicks();
 
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
-    engine_.setParams(readParams());
+
+    // Tempo del DAW; si no lo envía, 140 BPM
+    double bpm = 140.0;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto b = pos->getBpm())
+                if (*b > 20.0)
+                    bpm = *b;
+    fx_.setTempo(bpm);
+    hostBpm_.store(bpm, std::memory_order_relaxed);
+
+    float base[pid::COUNT];
+    readBase(base);
+    ms_.macro = {{base[pid::macro1], base[pid::macro2]}};
 
     float* left = buffer.getWritePointer(0);
     float* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
-    int pos = 0;
 
-    // Los eventos MIDI se aplican en su muestra exacta: el bloque se parte en tramos
+    // Se renderiza en tramos de 32 muestras: la modulación se calcula a ritmo de control
+    const auto render = [&](int from, int to) {
+        while (from < to)
+        {
+            const int m = std::min(32, to - from);
+            step(base, bpm, m, left + from, right ? right + from : nullptr);
+            from += m;
+        }
+    };
+
+    int pos = 0;
     for (const auto meta : midi)
     {
         const auto msg = meta.getMessage();
         const int t = juce::jlimit(pos, numSamples, meta.samplePosition);
         if (t > pos)
         {
-            engine_.renderStereo(left + pos, right ? right + pos : nullptr, t - pos);
+            render(pos, t);
             pos = t;
         }
 
         if (msg.isNoteOn())
+        {
+            const bool wasHeld = down_.any();
+            down_.set(size_t(msg.getNoteNumber()));
             engine_.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
+            ms_.velocity = msg.getFloatVelocity();
+            if (!wasHeld || base[pid::legato] <= 0.5f)
+            {
+                float src[rdw::kNumModSources];
+                for (int i = 0; i < rdw::kNumModSources; ++i)
+                    src[i] = ms_.values[size_t(i)];
+                const auto lp = toLfo(base, src);
+                for (size_t i = 0; i < 3; ++i)
+                    ms_.lfo[i].noteOn(lp[i]);
+                ms_.env.gateOn();
+            }
+        }
         else if (msg.isNoteOff())
+        {
+            down_.reset(size_t(msg.getNoteNumber()));
             engine_.noteOff(msg.getNoteNumber());
+            if (!down_.any())
+                ms_.env.gateOff();
+        }
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+        {
+            down_.reset();
             engine_.allNotesOff();
+            ms_.env.gateOff();
+        }
+        else if (msg.isController() && msg.getControllerNumber() == 1)
+            ms_.wheel = float(msg.getControllerValue()) / 127.0f;
     }
     if (pos < numSamples)
-        engine_.renderStereo(left + pos, right ? right + pos : nullptr, numSamples - pos);
+        render(pos, numSamples);
 
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
         juce::FloatVectorOperations::copy(buffer.getWritePointer(ch), left, numSamples);
+
+    if (numSamples > 0)
+    {
+        const double used = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - t0);
+        const float load = float(used / (double(numSamples) / sampleRate_));
+        cpu_.store(cpu_.load(std::memory_order_relaxed) * 0.9f + load * 0.1f, std::memory_order_relaxed);
+    }
+    for (size_t i = 0; i < live_.size(); ++i)
+        live_[i].store(ms_.values[i], std::memory_order_relaxed);
+    for (size_t i = 0; i < 3; ++i)
+        livePhase_[i].store(ms_.lfo[i].phase(), std::memory_order_relaxed);
 }
 
 juce::AudioProcessorEditor* RiddimWubProcessor::createEditor()
@@ -212,8 +358,214 @@ juce::AudioProcessorEditor* RiddimWubProcessor::createEditor()
     return new RiddimWubEditor(*this);
 }
 
+// ---------------------------------------------------------------- matriz de modulación
+bool RiddimWubProcessor::canAssign(int dest, int src) const
+{
+    if (!isModulatable(dest) || src < 0 || src >= rdw::kNumModSources)
+        return false;
+    if (isLfoRate(dest))
+        return src == 6 || src == 7; // regla anti-bucles: solo un Macro puede mover un Rate
+    return true;
+}
+
+int RiddimWubProcessor::assignMod(int dest, int src)
+{
+    if (!canAssign(dest, src))
+        return -1;
+    auto& slots = mod_[size_t(dest)];
+    for (int s = 0; s < kSlots; ++s)
+        if (slots[size_t(s)].src.load() == src)
+            return s;
+    for (int s = 0; s < kSlots; ++s)
+        if (slots[size_t(s)].src.load() < 0)
+        {
+            slots[size_t(s)].amount.store(0.5f);
+            slots[size_t(s)].src.store(src);
+            syncExtraToState();
+            sendChangeMessage();
+            return s;
+        }
+    return -1; // máximo 2 fuentes por perilla
+}
+
+void RiddimWubProcessor::setModAmount(int dest, int slot, float amount)
+{
+    mod_[size_t(dest)][size_t(slot)].amount.store(juce::jlimit(-1.0f, 1.0f, amount));
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+void RiddimWubProcessor::removeMod(int dest, int slot)
+{
+    auto& s = mod_[size_t(dest)][size_t(slot)];
+    s.src.store(-1);
+    s.amount.store(0.0f);
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+ModEntry RiddimWubProcessor::getMod(int dest, int slot) const
+{
+    const auto& s = mod_[size_t(dest)][size_t(slot)];
+    return {dest, slot, s.src.load(), s.amount.load()};
+}
+
+std::vector<ModEntry> RiddimWubProcessor::allMods() const
+{
+    std::vector<ModEntry> out;
+    for (int d = 0; d < pid::COUNT; ++d)
+        for (int s = 0; s < kSlots; ++s)
+            if (mod_[size_t(d)][size_t(s)].src.load() >= 0)
+                out.push_back(getMod(d, s));
+    return out;
+}
+
+// ---------------------------------------------------------------- formas de LFO
+float RiddimWubProcessor::presetShapeValue(int kind, int i)
+{
+    const double x = double(i) / double(kShapePoints);
+    switch (kind)
+    {
+    case 0: return float(std::sin(2.0 * rdw::kPi * x));
+    case 1: return float(std::asin(std::sin(2.0 * rdw::kPi * x)) * 2.0 / rdw::kPi);
+    case 2: return float(-1.0 + 2.0 * x);
+    case 3: return float(1.0 - 2.0 * x);
+    case 4: return x < 0.5 ? 1.0f : -1.0f;
+    default:
+    {
+        // Escalones al azar, siempre los mismos
+        uint32_t h = uint32_t(i / 8) * 2654435761u + 12345u;
+        h ^= h >> 15;
+        h *= 2246822519u;
+        h ^= h >> 13;
+        return float(h & 0xffff) / 32767.5f - 1.0f;
+    }
+    }
+}
+
+void RiddimWubProcessor::fillShapePreset(int lfo, int kind)
+{
+    for (int i = 0; i < kShapePoints; ++i)
+        shapes_[size_t(lfo)][size_t(i)].store(presetShapeValue(kind, i));
+}
+
+juce::String RiddimWubProcessor::shapeToString(int lfo) const
+{
+    juce::StringArray parts;
+    for (int i = 0; i < kShapePoints; ++i)
+        parts.add(juce::String(getShape(lfo, i), 3));
+    return parts.joinIntoString(",");
+}
+
+bool RiddimWubProcessor::shapeFromString(int lfo, const juce::String& text)
+{
+    const auto parts = juce::StringArray::fromTokens(text, ",", "");
+    if (parts.size() != kShapePoints)
+        return false;
+    for (int i = 0; i < kShapePoints; ++i)
+        setShape(lfo, i, parts[i].getFloatValue());
+    return true;
+}
+
+void RiddimWubProcessor::commitShapes()
+{
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+// ---------------------------------------------------------------- orden de efectos
+std::array<int, 10> RiddimWubProcessor::getFxOrder() const
+{
+    std::array<int, 10> o{};
+    for (size_t i = 0; i < 10; ++i)
+        o[i] = order_[i].load();
+    return o;
+}
+
+void RiddimWubProcessor::moveFx(int slot, int direction)
+{
+    const int other = slot + direction;
+    if (slot < 0 || slot > 9 || other < 0 || other > 9)
+        return;
+    const int a = order_[size_t(slot)].load(), b = order_[size_t(other)].load();
+    order_[size_t(slot)].store(b);
+    order_[size_t(other)].store(a);
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+// ---------------------------------------------------------------- estado
+void RiddimWubProcessor::syncExtraToState()
+{
+    juce::StringArray mods;
+    for (const auto& e : allMods())
+        mods.add(juce::String(kDefs[e.dest].id) + "," + juce::String(e.src) + "," + juce::String(e.amount, 4));
+    apvts.state.setProperty("rdw_mod", mods.joinIntoString(";"), nullptr);
+    for (int i = 0; i < 3; ++i)
+        apvts.state.setProperty("rdw_lfo" + juce::String(i + 1), shapeToString(i), nullptr);
+    juce::StringArray ord;
+    for (int i = 0; i < 10; ++i)
+        ord.add(juce::String(order_[size_t(i)].load()));
+    apvts.state.setProperty("rdw_fxorder", ord.joinIntoString(","), nullptr);
+}
+
+void RiddimWubProcessor::loadExtraFromState()
+{
+    // Primero se lee todo: asignar modulaciones reescribe esas propiedades del estado
+    const auto mods = apvts.state.getProperty("rdw_mod").toString();
+    juce::String shapeText[3];
+    for (int i = 0; i < 3; ++i)
+        shapeText[i] = apvts.state.getProperty("rdw_lfo" + juce::String(i + 1)).toString();
+    const auto orderText = apvts.state.getProperty("rdw_fxorder").toString();
+
+    for (auto& d : mod_)
+        for (auto& s : d)
+        {
+            s.src.store(-1);
+            s.amount.store(0.0f);
+        }
+    for (const auto& item : juce::StringArray::fromTokens(mods, ";", ""))
+    {
+        const auto f = juce::StringArray::fromTokens(item, ",", "");
+        if (f.size() != 3)
+            continue;
+        const int dest = indexOf(f[0]);
+        const int src = f[1].getIntValue();
+        if (dest < 0)
+            continue;
+        const int slot = assignMod(dest, src);
+        if (slot >= 0)
+            mod_[size_t(dest)][size_t(slot)].amount.store(juce::jlimit(-1.0f, 1.0f, f[2].getFloatValue()));
+    }
+
+    const int kinds[3] = {0, 1, 3};
+    for (int i = 0; i < 3; ++i)
+    {
+        if (shapeText[i].isEmpty() || !shapeFromString(i, shapeText[i]))
+            fillShapePreset(i, kinds[i]);
+    }
+
+    const auto ord = juce::StringArray::fromTokens(orderText, ",", "");
+    std::array<int, 10> o{};
+    std::bitset<10> seen;
+    bool ok = ord.size() == 10;
+    for (int i = 0; ok && i < 10; ++i)
+    {
+        o[size_t(i)] = ord[i].getIntValue();
+        if (o[size_t(i)] < 0 || o[size_t(i)] > 9 || seen.test(size_t(o[size_t(i)])))
+            ok = false;
+        else
+            seen.set(size_t(o[size_t(i)]));
+    }
+    for (int i = 0; i < 10; ++i)
+        order_[size_t(i)].store(ok ? o[size_t(i)] : i);
+    syncExtraToState();
+    sendChangeMessage();
+}
+
 void RiddimWubProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    syncExtraToState();
     if (auto xml = apvts.copyState().createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -222,7 +574,229 @@ void RiddimWubProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(apvts.state.getType()))
+        {
             apvts.replaceState(juce::ValueTree::fromXml(*xml));
+            loadExtraFromState();
+        }
+}
+
+// ---------------------------------------------------------------- presets
+void RiddimWubProcessor::setP(const char* id, float plain)
+{
+    if (auto* p = apvts.getParameter(id))
+        p->setValueNotifyingHost(p->convertTo0to1(plain));
+}
+
+void RiddimWubProcessor::setMod(const char* destId, int src, float amount)
+{
+    const int d = indexOf(destId);
+    if (d < 0)
+        return;
+    const int s = assignMod(d, src);
+    if (s >= 0)
+        setModAmount(d, s, amount);
+}
+
+void RiddimWubProcessor::resetToDefaults()
+{
+    for (int i = 0; i < pid::COUNT; ++i)
+        if (auto* p = apvts.getParameter(kDefs[i].id))
+            p->setValueNotifyingHost(p->getDefaultValue());
+    for (auto& d : mod_)
+        for (auto& s : d)
+        {
+            s.src.store(-1);
+            s.amount.store(0.0f);
+        }
+    const int kinds[3] = {0, 1, 3};
+    for (int i = 0; i < 3; ++i)
+        fillShapePreset(i, kinds[i]);
+    for (int i = 0; i < 10; ++i)
+        order_[size_t(i)].store(i);
+    apvts.state.setProperty("rdw_preset", "Init", nullptr);
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+juce::StringArray RiddimWubProcessor::factoryPresetNames() const
+{
+    return {"Init", "Riddim Wobble", "Growl Formant", "Sub Pressure", "Screech Lead", "Metal Chop", "Fold Wub"};
+}
+
+void RiddimWubProcessor::loadFactoryPreset(int index)
+{
+    resetToDefaults();
+    const auto names = factoryPresetNames();
+    if (index <= 0 || index >= names.size())
+        return;
+
+    switch (index)
+    {
+    case 1: // wobble clásico: LP con resonancia movido por un LFO 1/8
+        setP("oscA_pos", 0.3f);
+        setP("oscA_voices", 3);
+        setP("oscA_detune", 0.25f);
+        setP("sub_level", 0.7f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 500.0f);
+        setP("flt1_res", 0.5f);
+        setP("flt1_drive", 0.3f);
+        setP("lfo1_div", 3);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 1);
+        setP("fx_dist_drive", 0.35f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.4f);
+        fillShapePreset(0, 0);
+        setMod("flt1_cutoff", 0, 0.55f);
+        setMod("oscA_pos", 3, 0.25f);
+        break;
+    case 2: // gruñido con vocales
+        setP("oscA_pos", 0.55f);
+        setP("oscA_voices", 5);
+        setP("oscA_detune", 0.3f);
+        setP("oscB_level", 0.5f);
+        setP("oscB_pos", 0.7f);
+        setP("oscB_oct", -1);
+        setP("flt1_on", 1);
+        setP("flt1_type", 0);
+        setP("flt1_cutoff", 1000.0f);
+        setP("flt1_res", 0.6f);
+        setP("lfo1_div", 2);
+        setP("lfo2_div", 4);
+        setP("sub_direct", 1);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 0);
+        setP("fx_dist_drive", 0.5f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.6f);
+        fillShapePreset(0, 1);
+        fillShapePreset(1, 5);
+        setMod("flt1_vowel", 0, 0.85f);
+        setMod("oscA_pos", 1, 0.3f);
+        break;
+    case 3: // sub pesado y limpio
+        setP("oscA_level", 0.45f);
+        setP("oscA_voices", 1);
+        setP("oscA_pos", 0.15f);
+        setP("sub_level", 1.0f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 300.0f);
+        setP("flt1_res", 0.25f);
+        setP("sub_direct", 1);
+        setP("menv_decay_ms", 220.0f);
+        setP("fx_eq_on", 1);
+        setP("fx_eq_low", 3.0f);
+        setMod("flt1_cutoff", 3, 0.5f);
+        break;
+    case 4: // lead agudo con sacudida
+        setP("oscA_pos", 0.8f);
+        setP("oscA_voices", 7);
+        setP("oscA_detune", 0.4f);
+        setP("oscB_level", 0.6f);
+        setP("oscB_pos", 0.9f);
+        setP("oscB_oct", 1);
+        setP("sub_level", 0.3f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 2);
+        setP("flt1_cutoff", 400.0f);
+        setP("flt1_res", 0.4f);
+        setP("lfo3_div", 3);
+        setP("fx_phaser_on", 1);
+        setP("fx_delay_on", 1);
+        setP("fx_delay_div", 1);
+        setP("fx_delay_mix", 0.2f);
+        setP("fx_reverb_on", 1);
+        setP("fx_reverb_mix", 0.15f);
+        fillShapePreset(2, 3);
+        setMod("oscA_pos", 2, 0.3f);
+        setMod("flt1_cutoff", 3, 0.4f);
+        break;
+    case 5: // cortes de cuadrada, para riddim
+        setP("oscA_pos", 0.4f);
+        setP("oscA_voices", 3);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 450.0f);
+        setP("flt1_res", 0.7f);
+        setP("lfo1_div", 3);
+        setP("lfo1_smooth", 0.08f);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 2);
+        setP("fx_dist_drive", 0.45f);
+        fillShapePreset(0, 4);
+        setMod("flt1_cutoff", 0, 0.7f);
+        break;
+    default: // wub con fold
+        setP("oscA_pos", 0.2f);
+        setP("oscA_voices", 3);
+        setP("flt1_on", 1);
+        setP("flt1_cutoff", 800.0f);
+        setP("flt1_res", 0.4f);
+        setP("lfo1_div", 2);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 0);
+        setP("fx_dist_drive", 0.6f);
+        setP("fx_eq_on", 1);
+        setP("fx_eq_high", -3.0f);
+        fillShapePreset(0, 1);
+        setMod("flt1_cutoff", 0, 0.5f);
+        setMod("fx_dist_drive", 0, 0.25f);
+        break;
+    }
+    apvts.state.setProperty("rdw_preset", names[index], nullptr);
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+juce::File RiddimWubProcessor::userPresetDir() const
+{
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("RiddimWub").getChildFile("Presets");
+}
+
+juce::Array<juce::File> RiddimWubProcessor::userPresetFiles() const
+{
+    juce::Array<juce::File> files;
+    const auto dir = userPresetDir();
+    if (dir.isDirectory())
+        files = dir.findChildFiles(juce::File::findFiles, false, "*.rdwpreset");
+    files.sort();
+    return files;
+}
+
+bool RiddimWubProcessor::saveUserPreset(const juce::String& name)
+{
+    const auto clean = juce::File::createLegalFileName(name.trim());
+    if (clean.isEmpty())
+        return false;
+    const auto dir = userPresetDir();
+    if (!dir.createDirectory())
+        return false;
+    apvts.state.setProperty("rdw_preset", clean, nullptr);
+    syncExtraToState();
+    if (auto xml = apvts.copyState().createXml())
+        return xml->writeTo(dir.getChildFile(clean + ".rdwpreset"));
+    return false;
+}
+
+bool RiddimWubProcessor::loadUserPreset(const juce::File& file)
+{
+    auto xml = juce::XmlDocument::parse(file);
+    if (xml == nullptr || !xml->hasTagName(apvts.state.getType()))
+        return false;
+    resetToDefaults();
+    apvts.replaceState(juce::ValueTree::fromXml(*xml));
+    apvts.state.setProperty("rdw_preset", file.getFileNameWithoutExtension(), nullptr);
+    loadExtraFromState();
+    return true;
+}
+
+juce::String RiddimWubProcessor::currentPresetName() const
+{
+    const auto n = apvts.state.getProperty("rdw_preset").toString();
+    return n.isEmpty() ? juce::String("Init") : n;
 }
 
 // Punto de entrada del plugin

@@ -3,6 +3,7 @@
 // Cada fase del plugin activa los controles de su pantalla; los que aún no tienen función se ven
 // atenuados y marcados "PRÓXIMAMENTE", para que la interfaz completa ya se pueda revisar.
 #include "../../dsp/WavetableBank.h"
+#include "../PluginProcessor.h"
 #include "Look.h"
 
 #include <algorithm>
@@ -66,7 +67,12 @@ private:
 };
 
 // ---------------------------------------------------------------- Knob
-class Knob : public juce::Component
+// Perilla con nombre y valor. Si el parámetro es modulable acepta fuentes arrastradas encima
+// (LFO, ENV, Macros...), dibuja un anillo de color con la cantidad y un punto con el valor en vivo.
+class Knob : public juce::Component,
+             public juce::DragAndDropTarget,
+             private juce::ChangeListener,
+             private juce::Timer
 {
 public:
     Knob(juce::String name, juce::Colour colour = col::teal) : name_(std::move(name))
@@ -76,6 +82,7 @@ public:
         slider_.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         slider_.setColour(juce::Slider::rotarySliderFillColourId, colour);
         slider_.setDoubleClickReturnValue(true, 0.0);
+        slider_.addMouseListener(this, false);
         addAndMakeVisible(slider_);
 
         for (auto* l : {&nameLabel_, &valueLabel_})
@@ -89,14 +96,31 @@ public:
         nameLabel_.setText(name_.toUpperCase(), juce::dontSendNotification);
         valueLabel_.setFont(boldFont(10.0f));
         valueLabel_.setColour(juce::Label::textColourId, col::text);
-        slider_.onValueChange = [this] { refresh(); };
+        slider_.onValueChange = [this] { refresh(); repaint(); };
+    }
+
+    ~Knob() override
+    {
+        if (proc_ != nullptr)
+            proc_->removeChangeListener(this);
     }
 
     // Conecta la perilla a un parámetro. `fmt` convierte el valor a texto (por ejemplo 45%)
     void attach(APVTS& apvts, const juce::String& id, std::function<juce::String(double)> fmt)
     {
-        slider_.textFromValueFunction = std::move(fmt);
         attachment_ = std::make_unique<APVTS::SliderAttachment>(apvts, id, slider_);
+        slider_.textFromValueFunction = std::move(fmt); // después: el attachment pone su propio texto
+        if (auto* p = dynamic_cast<RiddimWubProcessor*>(&apvts.processor))
+        {
+            const int d = RiddimWubProcessor::indexOf(id);
+            if (RiddimWubProcessor::isModulatable(d))
+            {
+                proc_ = p;
+                dest_ = d;
+                proc_->addChangeListener(this);
+                refreshMods();
+            }
+        }
         refresh();
     }
 
@@ -119,13 +143,160 @@ public:
         valueLabel_.setBounds(r.removeFromTop(14));
     }
 
+    void paintOverChildren(juce::Graphics& g) override
+    {
+        if (hover_ || flash_ > 0)
+        {
+            g.setColour((flash_ > 0 ? col::red : col::teal).withAlpha(0.8f));
+            g.drawRoundedRectangle(slider_.getBounds().toFloat().expanded(6.0f), 12.0f, 1.5f);
+        }
+        if (!hasMods_ || proc_ == nullptr)
+            return;
+
+        const auto c = slider_.getBounds().toFloat().getCentre();
+        const float rr = float(slider_.getWidth()) * 0.5f + 3.0f;
+        const float a0 = juce::MathConstants<float>::pi * 1.25f, a1 = juce::MathConstants<float>::pi * 2.75f;
+        const float norm = float(slider_.valueToProportionOfLength(slider_.getValue()));
+        float live = norm;
+        for (int s = 0; s < RiddimWubProcessor::kSlots; ++s)
+        {
+            const auto m = proc_->getMod(dest_, s);
+            if (m.src < 0)
+                continue;
+            const float lo = juce::jlimit(0.0f, 1.0f, std::min(norm, norm + m.amount));
+            const float hi = juce::jlimit(0.0f, 1.0f, std::max(norm, norm + m.amount));
+            if (hi > lo)
+            {
+                juce::Path arc;
+                arc.addCentredArc(c.x, c.y, rr, rr, 0.0f, a0 + lo * (a1 - a0), a0 + hi * (a1 - a0), true);
+                g.setColour(srcColour(m.src));
+                g.strokePath(arc, juce::PathStrokeType(3.0f));
+            }
+            live += m.amount * proc_->liveSource(m.src);
+        }
+        live = juce::jlimit(0.0f, 1.0f, live);
+        const float ang = a0 + live * (a1 - a0);
+        g.setColour(col::text);
+        g.fillEllipse(c.x + std::sin(ang) * rr - 2.5f, c.y - std::cos(ang) * rr - 2.5f, 5.0f, 5.0f);
+    }
+
+    // ---- Arrastrar y soltar
+    bool isInterestedInDragSource(const SourceDetails& d) override
+    {
+        return proc_ != nullptr && sourceOf(d) >= 0 && proc_->canAssign(dest_, sourceOf(d));
+    }
+    void itemDragEnter(const SourceDetails&) override
+    {
+        hover_ = true;
+        repaint();
+    }
+    void itemDragExit(const SourceDetails&) override
+    {
+        hover_ = false;
+        repaint();
+    }
+    void itemDropped(const SourceDetails& d) override
+    {
+        hover_ = false;
+        if (proc_ != nullptr && proc_->assignMod(dest_, sourceOf(d)) < 0)
+        {
+            flash_ = 12; // ya tiene 2 fuentes
+            startTimerHz(30);
+        }
+        repaint();
+    }
+
+    // Clic derecho: cantidad de cada fuente o quitarla
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!e.mods.isPopupMenu() || proc_ == nullptr)
+            return;
+        juce::PopupMenu menu;
+        bool any = false;
+        for (int s = 0; s < RiddimWubProcessor::kSlots; ++s)
+        {
+            const auto m = proc_->getMod(dest_, s);
+            if (m.src < 0)
+                continue;
+            any = true;
+            juce::PopupMenu sub;
+            sub.addItem(1000 + s * 100, "Quitar");
+            sub.addSeparator();
+            for (int k = 0; k < 8; ++k)
+            {
+                const int pctv = (k < 4 ? 100 - 25 * k : -25 * (k - 3));
+                sub.addItem(1000 + s * 100 + 1 + k, (pctv > 0 ? "+" : "") + juce::String(pctv) + "%");
+            }
+            menu.addSubMenu(juce::String(RiddimWubProcessor::sourceName(m.src)) + "   " +
+                                juce::String(juce::roundToInt(m.amount * 100.0f)) + "%",
+                            sub);
+        }
+        if (!any)
+            menu.addItem(1, U("Arrastra una fuente (LFO, ENV, Macro...) sobre la perilla"), false);
+        juce::Component::SafePointer<Knob> self(this);
+        menu.showMenuAsync(juce::PopupMenu::Options(), [self](int r) {
+            if (self == nullptr || r < 1000)
+                return;
+            const int s = (r - 1000) / 100, k = (r - 1000) % 100;
+            if (k == 0)
+                self->proc_->removeMod(self->dest_, s);
+            else
+            {
+                const int pctv = ((k - 1) < 4 ? 100 - 25 * (k - 1) : -25 * ((k - 1) - 3));
+                self->proc_->setModAmount(self->dest_, s, float(pctv) / 100.0f);
+            }
+        });
+    }
+
+    void visibilityChanged() override
+    {
+        if (!isShowing())
+            stopTimer();
+        else
+            refreshMods();
+    }
+
 private:
+    static int sourceOf(const SourceDetails& d)
+    {
+        const auto t = d.description.toString();
+        return t.startsWith("modsrc:") ? t.fromFirstOccurrenceOf(":", false, false).getIntValue() : -1;
+    }
+
+    void refreshMods()
+    {
+        hasMods_ = false;
+        if (proc_ != nullptr)
+            for (int s = 0; s < RiddimWubProcessor::kSlots; ++s)
+                hasMods_ = hasMods_ || proc_->getMod(dest_, s).src >= 0;
+        if (hasMods_ && isShowing())
+            startTimerHz(30);
+        else if (flash_ <= 0)
+            stopTimer();
+        repaint();
+    }
+
+    void changeListenerCallback(juce::ChangeBroadcaster*) override { refreshMods(); }
+    void timerCallback() override
+    {
+        if (flash_ > 0)
+            --flash_;
+        if (hasMods_ || flash_ >= 0)
+            repaint();
+        if (!hasMods_ && flash_ <= 0)
+            stopTimer();
+    }
+
     void refresh() { valueLabel_.setText(slider_.getTextFromValue(slider_.getValue()), juce::dontSendNotification); }
 
     juce::String name_;
     juce::Slider slider_;
     juce::Label nameLabel_, valueLabel_;
     std::unique_ptr<APVTS::SliderAttachment> attachment_;
+    RiddimWubProcessor* proc_ = nullptr;
+    int dest_ = -1;
+    bool hasMods_ = false, hover_ = false;
+    int flash_ = 0;
 };
 
 // ---------------------------------------------------------------- Field (campo "NOMBRE valor")
@@ -141,8 +312,8 @@ public:
 
     void attach(APVTS& apvts, const juce::String& id, std::function<juce::String(double)> fmt)
     {
-        textFromValueFunction = std::move(fmt);
         attachment_ = std::make_unique<APVTS::SliderAttachment>(apvts, id, *this);
+        textFromValueFunction = std::move(fmt); // después: el attachment pone su propio texto
         repaint();
     }
 
@@ -294,10 +465,14 @@ private:
 class EnvelopeView : public juce::Component, private juce::Timer
 {
 public:
-    explicit EnvelopeView(APVTS& apvts)
-        : a_(apvts.getRawParameterValue("amp_attack_ms")), d_(apvts.getRawParameterValue("amp_decay_ms")),
-          s_(apvts.getRawParameterValue("amp_sustain")), r_(apvts.getRawParameterValue("amp_release_ms"))
+    explicit EnvelopeView(APVTS& apvts, const juce::String& prefix = "amp", juce::Colour colour = col::teal)
+        : a_(apvts.getRawParameterValue(prefix + "_attack_ms")), d_(apvts.getRawParameterValue(prefix + "_decay_ms")),
+          s_(apvts.getRawParameterValue(prefix + "_sustain")), r_(apvts.getRawParameterValue(prefix + "_release_ms")),
+          colour_(colour)
     {
+        // El ADSR de amplitud llega hasta 200 ms de ataque; el de modulación hasta 2 s
+        maxAttack_ = (prefix == "amp") ? 200.0f : 2000.0f;
+        maxDecay_ = (prefix == "amp") ? 2000.0f : 4000.0f;
     }
 
     void visibilityChanged() override
@@ -317,9 +492,9 @@ public:
         g.drawRoundedRectangle(b.reduced(0.5f), 8.0f, 1.0f);
 
         // Cada tramo ocupa un ancho proporcional a su tiempo (con un mínimo para que siempre se vea)
-        const float a = 0.05f + std::sqrt(a_->load() / 200.0f) * 0.25f;
-        const float d = 0.08f + std::sqrt(d_->load() / 2000.0f) * 0.3f;
-        const float r = 0.08f + std::sqrt(r_->load() / 2000.0f) * 0.3f;
+        const float a = 0.05f + std::sqrt(a_->load() / maxAttack_) * 0.25f;
+        const float d = 0.08f + std::sqrt(d_->load() / maxDecay_) * 0.3f;
+        const float r = 0.08f + std::sqrt(r_->load() / maxDecay_) * 0.3f;
         const float hold = 0.15f, total = a + d + hold + r;
         const auto in = b.reduced(10.0f, 10.0f);
         const float x1 = in.getX() + in.getWidth() * a / total;
@@ -337,9 +512,9 @@ public:
         p.lineTo(x4, bot);
         juce::Path fill(p);
         fill.closeSubPath();
-        g.setGradientFill(juce::ColourGradient(col::teal.withAlpha(0.28f), 0.0f, top, col::teal.withAlpha(0.0f), 0.0f, bot, false));
+        g.setGradientFill(juce::ColourGradient(colour_.withAlpha(0.28f), 0.0f, top, colour_.withAlpha(0.0f), 0.0f, bot, false));
         g.fillPath(fill);
-        g.setColour(col::teal);
+        g.setColour(colour_);
         g.strokePath(p, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved));
     }
 
@@ -356,6 +531,8 @@ private:
 
     std::atomic<float>*a_, *d_, *s_, *r_;
     float last_ = -1.0f;
+    juce::Colour colour_;
+    float maxAttack_ = 200.0f, maxDecay_ = 2000.0f;
 };
 
 // Reparte componentes en una fila, a partes iguales
@@ -381,11 +558,10 @@ class OscPanel : public Panel
 {
 public:
     OscPanel(APVTS& apvts, const juce::String& prefix, const juce::String& title, juce::Colour colour)
-        : Panel(title, colour), view(apvts, prefix + "_pos", colour), table(U("Tabla de ondas  ·  Saw → Growl   ▾")),
-          kPos(U("Posición"), colour), kWarp1("Warp 1", colour), kWarp2("Warp 2", colour), kLevel("Nivel", colour),
+        : Panel(title, colour), view(apvts, prefix + "_pos", colour), table(U("Tabla de ondas:  Saw → Growl  (la posición recorre 16 cuadros)")),
+          kPos(U("Posición"), colour), kWarp1("Bend", colour), kWarp2("Sync", colour), kLevel("Nivel", colour),
           kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), fOct("Oct"), fSemi("Semi"),
-          fFine("Fino"), fPhase("Fase"), fRand("Rand"), fHp("HP"), bPhase0("Fase 0"), bPhase1("Fase 1"),
-          bWarpA("Warp 1"), bWarpB("Warp 2")
+          fFine("Fino"), fPhase("Fase"), fRand("Rand")
     {
         addAndMakeVisible(view);
         addAndMakeVisible(table);
@@ -397,8 +573,8 @@ public:
         kVoices.slider().setDoubleClickReturnValue(true, prefix == "oscA" ? 3.0 : 1.0);
         kDetune.attach(apvts, prefix + "_detune", pct);
         kBlend.attach(apvts, prefix + "_blend", pct);
-        kWarp1.makePlaceholder();
-        kWarp2.makePlaceholder();
+        kWarp1.attach(apvts, prefix + "_warp1", pct);
+        kWarp2.attach(apvts, prefix + "_warp2", pct);
         for (auto* k : {&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend})
             addAndMakeVisible(*k);
 
@@ -407,16 +583,10 @@ public:
         fFine.attach(apvts, prefix + "_fine", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 0) + " ct"; });
         fPhase.attach(apvts, prefix + "_phase", pct);
         fRand.attach(apvts, prefix + "_rand", pct);
-        fHp.makePlaceholder();
-        for (auto* f : {&fOct, &fSemi, &fFine, &fPhase, &fRand, &fHp})
+        for (auto* f : {&fOct, &fSemi, &fFine, &fPhase, &fRand})
         {
             f->setDoubleClickReturnValue(true, 0.0);
             addAndMakeVisible(*f);
-        }
-        for (auto* b : {&bPhase0, &bPhase1, &bWarpA, &bWarpB})
-        {
-            b->setEnabled(false);
-            addAndMakeVisible(*b);
         }
     }
 
@@ -425,29 +595,20 @@ public:
         auto a = inner();
         table.setBounds(a.removeFromTop(26));
         a.removeFromTop(6);
-        view.setBounds(a.removeFromTop(150));
-        a.removeFromTop(6);
-        auto chips = a.removeFromTop(22);
-        const int cw = (chips.getWidth() - 3 * 6) / 4;
-        for (auto* b : {&bPhase0, &bPhase1, &bWarpA, &bWarpB})
-        {
-            b->setBounds(chips.removeFromLeft(cw));
-            chips.removeFromLeft(6);
-        }
+        view.setBounds(a.removeFromTop(268));
         a.removeFromTop(6);
         spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel}, a.removeFromTop(78));
         spreadRow({&kVoices, &kDetune, &kBlend}, a.removeFromTop(78));
         spreadRow({&fOct, &fSemi, &fFine}, a.removeFromTop(26), 24);
         a.removeFromTop(4);
-        spreadRow({&fPhase, &fRand, &fHp}, a.removeFromTop(26), 24);
+        spreadRow({&fPhase, &fRand}, a.removeFromTop(26), 24);
     }
 
 private:
     WavetableView view;
     juce::TextButton table;
     Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend;
-    Field fOct, fSemi, fFine, fPhase, fRand, fHp;
-    juce::TextButton bPhase0, bPhase1, bWarpA, bWarpB;
+    Field fOct, fSemi, fFine, fPhase, fRand;
 };
 
 // ---------------------------------------------------------------- Pantalla OSC
@@ -484,12 +645,12 @@ public:
         sub.setBounds(r);
 
         auto s = sub.inner();
-        subView.setBounds(s.removeFromTop(64));
-        s.removeFromTop(6);
+        subView.setBounds(s.removeFromTop(110));
+        s.removeFromTop(8);
         spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(78));
-        s.removeFromTop(10);
-        noiseView.setBounds(s.removeFromTop(64));
-        s.removeFromTop(6);
+        s.removeFromTop(16);
+        noiseView.setBounds(s.removeFromTop(110));
+        s.removeFromTop(8);
         spreadRow({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(78));
     }
 
@@ -498,100 +659,6 @@ private:
     Panel sub;
     ShapeView subView, noiseView;
     Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
-};
-
-// ---------------------------------------------------------------- Pantalla MEZCLA
-class MixStrip : public juce::Component
-{
-public:
-    MixStrip(APVTS& apvts, const juce::String& name, juce::Colour colour, const juce::String& levelId,
-             const juce::String& panId, const juce::String& muteId)
-        : name_(name), colour_(colour), level("Nivel", colour), pan("Pan", colour), mute("MUTE")
-    {
-        level.attach(apvts, levelId, pct);
-        pan.attach(apvts, panId, [](double v) {
-            const int p = juce::roundToInt(v * 100.0);
-            return p == 0 ? juce::String("C") : (p < 0 ? "L" + juce::String(-p) : "R" + juce::String(p));
-        });
-        pan.slider().setDoubleClickReturnValue(true, 0.0);
-        mute.getProperties().set("mute", true);
-        mute.setClickingTogglesState(true);
-        muteAtt = std::make_unique<APVTS::ButtonAttachment>(apvts, muteId, mute);
-        addAndMakeVisible(level);
-        addAndMakeVisible(pan);
-        addAndMakeVisible(mute);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        const auto b = getLocalBounds().toFloat().reduced(0.5f);
-        g.setColour(col::bg0);
-        g.fillRoundedRectangle(b, 12.0f);
-        g.setColour(col::line2);
-        g.drawRoundedRectangle(b, 12.0f, 1.0f);
-        g.setColour(colour_);
-        g.fillRoundedRectangle(14.0f, 14.0f, 4.0f, 16.0f, 2.0f);
-        g.setColour(col::text);
-        g.setFont(boldFont(13.0f, 0.1f));
-        g.drawText(name_, 26, 10, getWidth() - 40, 24, juce::Justification::centredLeft);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds().reduced(14).withTrimmedTop(36);
-        level.setBounds(r.removeFromTop(86));
-        r.removeFromTop(8);
-        pan.setBounds(r.removeFromTop(86));
-        r.removeFromTop(14);
-        mute.setBounds(r.removeFromTop(30));
-    }
-
-private:
-    juce::String name_;
-    juce::Colour colour_;
-    Knob level, pan;
-    juce::TextButton mute;
-    std::unique_ptr<APVTS::ButtonAttachment> muteAtt;
-};
-
-class MixPage : public juce::Component
-{
-public:
-    explicit MixPage(APVTS& apvts)
-        : panel("MEZCLA", col::teal),
-          a(apvts, "OSC A", col::teal, "oscA_level", "mix_pan_a", "mix_mute_a"),
-          b(apvts, "OSC B", col::pink, "oscB_level", "mix_pan_b", "mix_mute_b"),
-          s(apvts, "SUB", col::cyan, "sub_level", "mix_pan_sub", "mix_mute_sub"),
-          n(apvts, "RUIDO", col::grey, "noise_level", "mix_pan_noise", "mix_mute_noise")
-    {
-        addAndMakeVisible(panel);
-        for (auto* c : {&a, &b, &s, &n})
-            panel.addAndMakeVisible(*c);
-        panel.addAndMakeVisible(hint);
-        hint.setText(U("Los niveles son los mismos que en la pestaña OSC. El pan solo existe aquí."),
-                     juce::dontSendNotification);
-        hint.setFont(boldFont(10.0f));
-        hint.setColour(juce::Label::textColourId, col::dim);
-    }
-
-    void resized() override
-    {
-        panel.setBounds(getLocalBounds());
-        auto r = panel.inner();
-        hint.setBounds(r.removeFromBottom(18));
-        r.removeFromBottom(6);
-        const int w = (r.getWidth() - 3 * 12) / 4;
-        for (auto* c : {&a, &b, &s, &n})
-        {
-            c->setBounds(r.removeFromLeft(w).withHeight(std::min(r.getHeight(), 300)));
-            r.removeFromLeft(12);
-        }
-    }
-
-private:
-    Panel panel;
-    MixStrip a, b, s, n;
-    juce::Label hint;
 };
 
 // ---------------------------------------------------------------- Pantallas aún sin función
@@ -617,126 +684,6 @@ public:
 private:
     Panel panel;
     juce::Label label;
-};
-
-// ---------------------------------------------------------------- Pantalla GLOBAL
-class GlobalPage : public juce::Component
-{
-public:
-    explicit GlobalPage(APVTS& apvts)
-        : voice(U("VOZ"), col::teal), tuning("AFINACIÓN Y CALIDAD", col::violet, U("PRÓXIMAMENTE · FASE 2")),
-          legato("Legato"), glide(U("Glide"), col::teal)
-    {
-        voice.addAndMakeVisible(legato);
-        voice.addAndMakeVisible(glide);
-        voice.addAndMakeVisible(hint);
-        legato.setClickingTogglesState(true);
-        legatoAtt = std::make_unique<APVTS::ButtonAttachment>(apvts, "legato", legato);
-        glide.attach(apvts, "glide_ms", [](double v) { return juce::String(v, 0) + " ms"; });
-        glide.slider().setDoubleClickReturnValue(true, 35.0);
-        hint.setText(U("Voz monofónica. Con Legato las notas ligadas no reinician la envolvente."),
-                     juce::dontSendNotification);
-        hint.setFont(boldFont(10.0f));
-        hint.setColour(juce::Label::textColourId, col::dim);
-        hint.setJustificationType(juce::Justification::topLeft);
-
-        tuning.addAndMakeVisible(tuningInfo);
-        tuningInfo.setText(U("Oversampling 1×/2×/4×/8×, bend, afinación maestra y modo de calidad."),
-                           juce::dontSendNotification);
-        tuningInfo.setFont(boldFont(11.0f));
-        tuningInfo.setColour(juce::Label::textColourId, col::dim);
-        tuningInfo.setJustificationType(juce::Justification::centred);
-        addAndMakeVisible(voice);
-        addAndMakeVisible(tuning);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds();
-        voice.setBounds(r.removeFromLeft(417));
-        r.removeFromLeft(12);
-        tuning.setBounds(r.removeFromLeft(417));
-        auto v = voice.inner();
-        legato.setBounds(v.removeFromTop(30).removeFromLeft(140));
-        v.removeFromTop(14);
-        glide.setBounds(v.removeFromTop(80).removeFromLeft(100));
-        hint.setBounds(v.removeFromTop(50));
-        tuningInfo.setBounds(tuning.inner());
-    }
-
-private:
-    Panel voice, tuning;
-    juce::TextButton legato;
-    Knob glide;
-    juce::Label hint, tuningInfo;
-    std::unique_ptr<APVTS::ButtonAttachment> legatoAtt;
-};
-
-// ---------------------------------------------------------------- Panel inferior
-class Dock : public juce::Component
-{
-public:
-    explicit Dock(APVTS& apvts)
-        : lfo(U("LFO"), col::pink, U("PRÓXIMAMENTE · FASE 3")), env("AMP ENV", col::orange),
-          control("CONTROL", col::violet, U("PRÓXIMAMENTE · FASE 4")), envView(apvts), fAtk("Ataque"), fDec("Decay"),
-          fSus("Sustain"), fRel("Release"), m1("Macro 1", col::violet), m2("Macro 2", col::violet)
-    {
-        addAndMakeVisible(lfo);
-        addAndMakeVisible(env);
-        addAndMakeVisible(control);
-
-        lfo.addAndMakeVisible(lfoInfo);
-        lfoInfo.setText(U("3 LFO con rejilla, Rate, modos y arrastrar a cualquier perilla."), juce::dontSendNotification);
-        lfoInfo.setFont(boldFont(11.0f));
-        lfoInfo.setColour(juce::Label::textColourId, col::dim);
-        lfoInfo.setJustificationType(juce::Justification::centred);
-
-        env.addAndMakeVisible(envView);
-        fAtk.attach(apvts, "amp_attack_ms", [](double v) { return juce::String(v, 1) + " ms"; });
-        fDec.attach(apvts, "amp_decay_ms", [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; });
-        fSus.attach(apvts, "amp_sustain", pct);
-        fRel.attach(apvts, "amp_release_ms", [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; });
-        for (auto* f : {&fAtk, &fDec, &fSus, &fRel})
-            env.addAndMakeVisible(*f);
-
-        m1.makePlaceholder();
-        m2.makePlaceholder();
-        control.addAndMakeVisible(m1);
-        control.addAndMakeVisible(m2);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds();
-        lfo.setBounds(r.removeFromLeft(372));
-        r.removeFromLeft(12);
-        env.setBounds(r.removeFromLeft(480));
-        r.removeFromLeft(12);
-        control.setBounds(r);
-
-        lfoInfo.setBounds(lfo.inner());
-
-        auto e = env.inner();
-        envView.setBounds(e.removeFromLeft(250));
-        e.removeFromLeft(12);
-        const int h = (e.getHeight() - 3 * 6) / 4;
-        for (auto* f : {&fAtk, &fDec, &fSus, &fRel})
-        {
-            f->setBounds(e.removeFromTop(h));
-            e.removeFromTop(6);
-        }
-
-        auto c = control.inner();
-        m1.setBounds(c.removeFromLeft(c.getWidth() / 2));
-        m2.setBounds(c);
-    }
-
-private:
-    Panel lfo, env, control;
-    EnvelopeView envView;
-    juce::Label lfoInfo;
-    Field fAtk, fDec, fSus, fRel;
-    Knob m1, m2;
 };
 
 } // namespace rdw::ui

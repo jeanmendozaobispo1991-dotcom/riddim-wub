@@ -1,11 +1,41 @@
 #pragma once
+#include "ParamTable.h"
 #include "dsp/Engine.h"
+#include "dsp/Fx.h"
+#include "dsp/Lfo.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-class RiddimWubProcessor : public juce::AudioProcessor
+#include <array>
+#include <atomic>
+#include <bitset>
+#include <vector>
+
+// Índices de los parámetros (el mismo orden que ParamTable.h)
+namespace pid
+{
+enum : int
+{
+#define X(id, ...) id,
+    RDW_PARAMS(X)
+#undef X
+        COUNT
+};
+} // namespace pid
+
+struct ModEntry
+{
+    int dest = -1;
+    int slot = 0;
+    int src = -1;
+    float amount = 0.0f; // -1..1 (fracción del recorrido del parámetro)
+};
+
+class RiddimWubProcessor : public juce::AudioProcessor, public juce::ChangeBroadcaster
 {
 public:
+    static constexpr int kSlots = 2; // máximo de fuentes por perilla
+
     RiddimWubProcessor();
     ~RiddimWubProcessor() override = default;
 
@@ -21,7 +51,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 2.0; }
+    double getTailLengthSeconds() const override { return 8.0; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -34,22 +64,89 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // ---- Parámetros por índice
+    static const char* paramId(int index);
+    static int indexOf(const juce::String& id); // -1 si no existe
+    static bool isModulatable(int dest);
+
+    // ---- Modulación (hilo de la interfaz)
+    static const char* sourceName(int src);
+    bool canAssign(int dest, int src) const;
+    int assignMod(int dest, int src); // devuelve el hueco usado, o -1 si no se puede
+    void setModAmount(int dest, int slot, float amount);
+    void removeMod(int dest, int slot);
+    ModEntry getMod(int dest, int slot) const;
+    std::vector<ModEntry> allMods() const;
+
+    // Valores en vivo para dibujar (LFO, ENV...). Se leen desde la interfaz
+    float liveSource(int src) const noexcept { return live_[size_t(src)].load(std::memory_order_relaxed); }
+    float cpuLoad() const noexcept { return cpu_.load(std::memory_order_relaxed); }
+    double hostBpm() const noexcept { return hostBpm_.load(std::memory_order_relaxed); }
+    float liveLfoPhase(int lfo) const noexcept { return livePhase_[size_t(lfo)].load(std::memory_order_relaxed); }
+
+    // ---- Formas de los LFO
+    static constexpr int kShapePoints = rdw::Lfo::kTable;
+    float getShape(int lfo, int i) const noexcept { return shapes_[size_t(lfo)][size_t(i)].load(std::memory_order_relaxed); }
+    void setShape(int lfo, int i, float v) noexcept { shapes_[size_t(lfo)][size_t(i)].store(juce::jlimit(-1.0f, 1.0f, v)); }
+    void commitShapes(); // guarda las formas en el estado del proyecto
+    void fillShapePreset(int lfo, int kind);
+    static float presetShapeValue(int kind, int i);
+    juce::String shapeToString(int lfo) const;
+    bool shapeFromString(int lfo, const juce::String& text);
+
+    // ---- Orden de los efectos
+    std::array<int, 10> getFxOrder() const;
+    void moveFx(int slot, int direction); // intercambia con el vecino (-1 izquierda, +1 derecha)
+
+    // ---- Presets
+    juce::StringArray factoryPresetNames() const;
+    juce::Array<juce::File> userPresetFiles() const;
+    juce::File userPresetDir() const;
+    void loadFactoryPreset(int index);
+    bool loadUserPreset(const juce::File& file);
+    bool saveUserPreset(const juce::String& name);
+    juce::String currentPresetName() const;
+    void resetToDefaults();
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    rdw::Params readParams() const noexcept;
 
-    // Punteros a los parámetros: se leen como atómicos en el hilo de audio, sin búsquedas por texto
-    struct Ptrs
+    void readBase(float* v) const noexcept;
+    float modOne(int dest, const float* base, const float* src) const noexcept;
+    void applyMods(const float* base, float* out, const float* src) const noexcept;
+    rdw::Params toParams(const float* v) const noexcept;
+    rdw::FxParams toFx(const float* v) const noexcept;
+    std::array<rdw::LfoParams, 3> toLfo(const float* v, const float* src) const noexcept;
+    void step(const float* base, double bpm, int n, float* left, float* right) noexcept;
+
+    void syncExtraToState();
+    void loadExtraFromState();
+    void setP(const char* id, float plain);
+    void setMod(const char* destId, int src, float amount);
+
+    std::array<std::atomic<float>*, pid::COUNT> ptr_{};
+    std::array<juce::NormalisableRange<float>, pid::COUNT> range_;
+
+    struct Slot
     {
-        std::atomic<float> *master, *glide, *legato;
-        std::atomic<float> *aPos, *aLevel, *aVoices, *aDetune, *aBlend, *aOct, *aSemi, *aFine, *aPhase, *aRand;
-        std::atomic<float> *bPos, *bLevel, *bVoices, *bDetune, *bBlend, *bOct, *bSemi, *bFine, *bPhase, *bRand;
-        std::atomic<float> *sub, *subOct, *noiseLevel, *noiseTone;
-        std::atomic<float> *pan[4], *mute[4];
-        std::atomic<float> *attack, *decay, *sustain, *release;
-    } ptr_{};
+        std::atomic<int> src{-1};
+        std::atomic<float> amount{0.0f};
+    };
+    std::array<std::array<Slot, kSlots>, pid::COUNT> mod_;
+
+    std::array<std::array<std::atomic<float>, kShapePoints>, 3> shapes_;
+    std::array<std::atomic<int>, 10> order_;
+    std::array<std::atomic<float>, rdw::kNumModSources> live_;
+    std::array<std::atomic<float>, 3> livePhase_;
+
+    std::atomic<float> cpu_{0.0f};
+    std::atomic<double> hostBpm_{140.0};
 
     rdw::MonoSynth engine_;
+    rdw::FxRack fx_;
+    rdw::ModSources ms_;
+    std::bitset<128> down_;
+    double sampleRate_ = 48000.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RiddimWubProcessor)
 };
