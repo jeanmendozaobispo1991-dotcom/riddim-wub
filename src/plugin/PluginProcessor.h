@@ -39,19 +39,15 @@ private:
     rdw::Params readParams() const noexcept;
 
     // Punteros a los parámetros: se leen como atómicos en el hilo de audio, sin búsquedas por texto
-    std::atomic<float>* master_ = nullptr;
-    std::atomic<float>* glide_ = nullptr;
-    std::atomic<float>* legato_ = nullptr;
-    std::atomic<float>* pos_ = nullptr;
-    std::atomic<float>* level_ = nullptr;
-    std::atomic<float>* voices_ = nullptr;
-    std::atomic<float>* detune_ = nullptr;
-    std::atomic<float>* blend_ = nullptr;
-    std::atomic<float>* sub_ = nullptr;
-    std::atomic<float>* attack_ = nullptr;
-    std::atomic<float>* decay_ = nullptr;
-    std::atomic<float>* sustain_ = nullptr;
-    std::atomic<float>* release_ = nullptr;
+    struct Ptrs
+    {
+        std::atomic<float> *master, *glide, *legato;
+        std::atomic<float> *aPos, *aLevel, *aVoices, *aDetune, *aBlend, *aOct, *aSemi, *aFine, *aPhase, *aRand;
+        std::atomic<float> *bPos, *bLevel, *bVoices, *bDetune, *bBlend, *bOct, *bSemi, *bFine, *bPhase, *bRand;
+        std::atomic<float> *sub, *subOct, *noiseLevel, *noiseTone;
+        std::atomic<float> *pan[4], *mute[4];
+        std::atomic<float> *attack, *decay, *sustain, *release;
+    } ptr_{};
 
     rdw::MonoSynth engine_;
 

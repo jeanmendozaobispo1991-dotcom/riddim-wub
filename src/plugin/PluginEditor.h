@@ -35,7 +35,8 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAtt;
 
     rdw::ui::OscPage oscPage;
-    rdw::ui::PlaceholderPage mixPage, fxPage, modPage;
+    rdw::ui::MixPage mixPage;
+    rdw::ui::PlaceholderPage fxPage, modPage;
     rdw::ui::GlobalPage globalPage;
     rdw::ui::Dock dock;
     juce::Component* pages[5] = {};

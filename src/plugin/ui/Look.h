@@ -120,10 +120,11 @@ public:
     {
         const auto r = b.getLocalBounds().toFloat().reduced(0.5f);
         const bool on = b.getToggleState();
-        const auto fill = on ? col::teal : (highlighted && b.isEnabled() ? col::bg2 : col::bg0);
+        const auto onColour = b.getProperties().contains("mute") ? col::red : col::teal;
+        const auto fill = on ? onColour : (highlighted && b.isEnabled() ? col::bg2 : col::bg0);
         g.setColour(fill);
         g.fillRoundedRectangle(r, 8.0f);
-        g.setColour(on ? col::teal : col::line2);
+        g.setColour(on ? onColour : col::line2);
         g.drawRoundedRectangle(r, 8.0f, 1.0f);
     }
 

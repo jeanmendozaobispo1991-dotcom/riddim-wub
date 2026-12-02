@@ -272,6 +272,148 @@ static void testExtremes()
     CHECK(ok, "la salida siempre es finita y está entre -1 y 1");
 }
 
+
+// ---- Fase 2: Osc B, ruido, sub, afinación y mezclador ----
+static void renderStereoNote(double sr, int note, int n, const rdw::Params& p, std::vector<float>& l, std::vector<float>& r)
+{
+    rdw::MonoSynth s;
+    s.prepare(sr, p);
+    s.setParams(p);
+    s.noteOn(note, 1.0f);
+    std::vector<float> wl(4096), wr(4096);
+    s.renderStereo(wl.data(), wr.data(), 4096);
+    l.assign(static_cast<size_t>(n), 0.0f);
+    r.assign(static_cast<size_t>(n), 0.0f);
+    s.renderStereo(l.data(), r.data(), n);
+}
+
+static double rmsOf(const std::vector<float>& v)
+{
+    double a = 0.0;
+    for (float x : v)
+        a += double(x) * x;
+    return std::sqrt(a / double(v.size()));
+}
+
+static int crossings(const std::vector<float>& v)
+{
+    int c = 0;
+    for (size_t i = 1; i < v.size(); ++i)
+        if (v[i - 1] < 0.0f && v[i] >= 0.0f)
+            ++c;
+    return c;
+}
+
+static void testPhase2()
+{
+    std::printf("Fase 2: Osc B, ruido, afinación y mezclador\n");
+    std::vector<float> l, r, l2, r2;
+
+    // Valores por defecto: el sonido de la fase 1 no cambia y es idéntico en ambos canales
+    auto p = cleanParams();
+    renderStereoNote(48000.0, 45, 8192, p, l, r);
+    bool same = true;
+    for (size_t i = 0; i < l.size(); ++i)
+        same = same && l[i] == r[i];
+    CHECK(same, "con pan al centro los dos canales son iguales");
+
+    // Osc B suma energía y puede estar en otra afinación
+    auto pb = p;
+    pb.oscLevel = 0.0f;
+    pb.bLevel = 1.0f;
+    pb.bPos = 0.0f;
+    renderStereoNote(48000.0, 45, 16384, pb, l, r);
+    const int base = crossings(l);
+    pb.tuneB.oct = 1;
+    renderStereoNote(48000.0, 45, 16384, pb, l2, r2);
+    std::printf("  cruces por cero B: %d -> %d (una octava arriba)\n", base, crossings(l2));
+    CHECK(rmsOf(l) > 0.02, "el Osc B suena");
+    CHECK(std::abs(crossings(l2) - 2 * base) <= 2, "Oct +1 duplica la frecuencia");
+
+    // Semitonos y cents: +12 semitonos = +1 octava; +1200 cents no existe (límite 100)
+    pb.tuneB.oct = 0;
+    pb.tuneB.semi = 12;
+    renderStereoNote(48000.0, 45, 16384, pb, l2, r2);
+    CHECK(std::abs(crossings(l2) - 2 * base) <= 2, "Semi +12 duplica la frecuencia");
+
+    // Ruido
+    auto pn = p;
+    pn.oscLevel = 0.0f;
+    pn.noiseLevel = 1.0f;
+    pn.noiseTone = 1.0f;
+    renderStereoNote(48000.0, 45, 8192, pn, l, r);
+    const double white = rmsOf(l);
+    pn.noiseTone = 0.0f;
+    const int whiteCross = crossings(l);
+    renderStereoNote(48000.0, 45, 8192, pn, l, r);
+    std::printf("  ruido RMS blanco %.3f, oscuro %.3f\n", white, rmsOf(l));
+    CHECK(white > 0.02, "el ruido suena");
+    CHECK(crossings(l) < whiteCross / 3, "con Tono bajo el ruido es más grave (menos cruces por cero)");
+    CHECK(rmsOf(l) > white * 0.5 && rmsOf(l) < white * 1.5, "el volumen del ruido no cambia con el Tono");
+
+    // Sub: octava -2 tiene la mitad de frecuencia que octava -1
+    auto ps = p;
+    ps.oscLevel = 0.0f;
+    ps.subLevel = 1.0f;
+    renderStereoNote(48000.0, 45, 32768, ps, l, r);
+    const int s1 = crossings(l);
+    ps.subOct = 2;
+    renderStereoNote(48000.0, 45, 32768, ps, l, r);
+    CHECK(std::abs(crossings(l) * 2 - s1) <= 2, "Sub -2 octavas va a la mitad que -1 octava");
+
+    // Pan duro y mute
+    auto pp = p;
+    pp.pan[0] = 1.0f;
+    renderStereoNote(48000.0, 45, 8192, pp, l, r);
+    CHECK(rmsOf(l) < 1e-4 && rmsOf(r) > 0.02, "pan a la derecha deja el canal izquierdo en silencio");
+    pp.pan[0] = -1.0f;
+    renderStereoNote(48000.0, 45, 8192, pp, l, r);
+    CHECK(rmsOf(r) < 1e-4 && rmsOf(l) > 0.02, "pan a la izquierda deja el canal derecho en silencio");
+    pp.pan[0] = 0.0f;
+    pp.mute[0] = true;
+    renderStereoNote(48000.0, 45, 8192, pp, l, r);
+    CHECK(rmsOf(l) < 1e-4 && rmsOf(r) < 1e-4, "mute silencia la fuente");
+
+    // Fase inicial y fase aleatoria
+    auto pf = p;
+    renderStereoNote(48000.0, 45, 2048, pf, l, r);
+    pf.tuneA.phase = 0.5f;
+    renderStereoNote(48000.0, 45, 2048, pf, l2, r2);
+    double diff = 0.0;
+    for (size_t i = 0; i < l.size(); ++i)
+        diff += std::abs(double(l[i]) - double(l2[i]));
+    CHECK(diff > 1.0, "la fase inicial cambia la forma de arranque");
+    pf.tuneA.phase = 0.0f;
+    pf.tuneA.rand = 1.0f;
+    renderStereoNote(48000.0, 45, 2048, pf, l2, r2);
+    diff = 0.0;
+    for (size_t i = 0; i < l.size(); ++i)
+        diff += std::abs(double(l[i]) - double(l2[i]));
+    CHECK(diff > 1.0, "la fase aleatoria cambia la forma de arranque");
+
+    // Todo al máximo, en todas las frecuencias de muestreo: siempre finito y dentro de rango
+    rdw::Params e;
+    e.voices = e.bVoices = 7;
+    e.detune = e.bDetune = 1.0f;
+    e.blend = e.bBlend = 1.0f;
+    e.oscLevel = e.bLevel = e.subLevel = e.noiseLevel = 1.0f;
+    e.master = 1.0f;
+    e.glideMs = 0.0f;
+    e.pan = {{-1.0f, 1.0f, 0.3f, -0.4f}};
+    e.tuneA.oct = 4;
+    e.tuneB.oct = -4;
+    e.tuneA.fine = 100.0f;
+    e.tuneB.semi = 12;
+    bool ok = true;
+    for (double sr : {8000.0, 44100.0, 48000.0, 192000.0})
+        for (int note : {0, 60, 127})
+        {
+            renderStereoNote(sr, note, 8192, e, l, r);
+            ok = ok && allFinite(l, 1.0f) && allFinite(r, 1.0f);
+        }
+    CHECK(ok, "con todo al máximo la salida sigue siendo finita y entre -1 y 1");
+}
+
 int main()
 {
     testBank();
@@ -283,6 +425,7 @@ int main()
     testLegatoStack();
     testExtremes();
     testAliasing();
+    testPhase2();
     if (g_failures == 0)
         std::printf("\nTodas las pruebas pasaron.\n");
     else

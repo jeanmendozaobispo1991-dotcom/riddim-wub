@@ -5,6 +5,8 @@
 #include "../../dsp/WavetableBank.h"
 #include "Look.h"
 
+#include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 
@@ -159,7 +161,8 @@ private:
 class WavetableView : public juce::Component, private juce::Timer
 {
 public:
-    explicit WavetableView(APVTS& apvts) : pos_(apvts.getRawParameterValue("oscA_pos"))
+    WavetableView(APVTS& apvts, const juce::String& posId, juce::Colour colour)
+        : pos_(apvts.getRawParameterValue(posId)), colour_(colour)
     {
         const auto& bank = uiBank();
         constexpr int n = 160;
@@ -212,10 +215,10 @@ public:
                 fill.lineTo(x0 + w, base + 14.0f);
                 fill.lineTo(x0, base + 14.0f);
                 fill.closeSubPath();
-                g.setGradientFill(juce::ColourGradient(col::teal.withAlpha(0.30f), 0.0f, base - 26.0f,
-                                                       col::teal.withAlpha(0.0f), 0.0f, base + 14.0f, false));
+                g.setGradientFill(juce::ColourGradient(colour_.withAlpha(0.30f), 0.0f, base - 26.0f,
+                                                       colour_.withAlpha(0.0f), 0.0f, base + 14.0f, false));
                 g.fillPath(fill);
-                g.setColour(col::teal);
+                g.setColour(colour_);
                 g.strokePath(p, juce::PathStrokeType(2.2f));
             }
             else
@@ -240,6 +243,7 @@ private:
     static constexpr int kLines = 10;
     std::atomic<float>* pos_;
     float last_ = -1.0f;
+    juce::Colour colour_;
     std::array<std::vector<float>, kLines> lines_;
 };
 
@@ -354,83 +358,71 @@ private:
     float last_ = -1.0f;
 };
 
-// ---------------------------------------------------------------- Pantalla OSC
-class OscPage : public juce::Component
+// Reparte componentes en una fila, a partes iguales
+inline void spreadRow(std::initializer_list<juce::Component*> items, juce::Rectangle<int> area, int height = 0)
+{
+    const int n = int(items.size());
+    const int w = area.getWidth() / n;
+    for (auto* c : items)
+    {
+        auto cell = area.removeFromLeft(w);
+        c->setBounds(height > 0 ? cell.reduced(4, 0).withHeight(height) : cell);
+    }
+}
+
+inline juce::String signedInt(double v)
+{
+    const int i = juce::roundToInt(v);
+    return (i > 0 ? "+" : "") + juce::String(i);
+}
+
+// ---------------------------------------------------------------- Panel de un oscilador (A o B)
+class OscPanel : public Panel
 {
 public:
-    explicit OscPage(APVTS& apvts)
-        : oscA("OSC A", col::teal), oscB("OSC B", col::pink, U("PRÓXIMAMENTE · FASE 2")),
-          sub("SUB + RUIDO", col::cyan), view(apvts), subView(ShapeView::SubSine, col::cyan),
-          noiseView(ShapeView::Noise, col::grey), table(U("Tabla de ondas  ·  Saw → Growl")),
-          kPos(U("Posición"), col::teal), kWarp1("Warp 1", col::teal), kWarp2("Warp 2", col::teal),
-          kLevel("Nivel", col::teal), kVoices("Voces", col::teal), kDetune("Detune", col::teal),
-          kBlend("Blend", col::teal), kSubLevel("Nivel", col::cyan), kSubTune("Octava", col::cyan),
-          kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey), fOct("Oct"), fSemi("Semi"),
+    OscPanel(APVTS& apvts, const juce::String& prefix, const juce::String& title, juce::Colour colour)
+        : Panel(title, colour), view(apvts, prefix + "_pos", colour), table(U("Tabla de ondas  ·  Saw → Growl   ▾")),
+          kPos(U("Posición"), colour), kWarp1("Warp 1", colour), kWarp2("Warp 2", colour), kLevel("Nivel", colour),
+          kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), fOct("Oct"), fSemi("Semi"),
           fFine("Fino"), fPhase("Fase"), fRand("Rand"), fHp("HP"), bPhase0("Fase 0"), bPhase1("Fase 1"),
-          bWarpA("Warp 1"), bWarpB("Warp 2"), bSoft("Suave")
+          bWarpA("Warp 1"), bWarpB("Warp 2")
     {
-        for (auto* c : std::initializer_list<juce::Component*>{&oscA, &oscB, &sub})
-            addAndMakeVisible(*c);
-
-        // Osc A: controles con función ahora
-        oscA.addAndMakeVisible(view);
-        oscA.addAndMakeVisible(table);
-        table.setButtonText(U("Tabla de ondas  ·  Saw → Growl   ▾"));
+        addAndMakeVisible(view);
+        addAndMakeVisible(table);
         table.setEnabled(false);
 
-        kPos.attach(apvts, "oscA_pos", pct);
-        kLevel.attach(apvts, "oscA_level", pct);
-        kVoices.attach(apvts, "oscA_voices", [](double v) { return juce::String(juce::roundToInt(v)); });
-        kVoices.slider().setDoubleClickReturnValue(true, 3.0);
-        kDetune.attach(apvts, "oscA_detune", pct);
-        kBlend.attach(apvts, "oscA_blend", pct);
+        kPos.attach(apvts, prefix + "_pos", pct);
+        kLevel.attach(apvts, prefix + "_level", pct);
+        kVoices.attach(apvts, prefix + "_voices", [](double v) { return juce::String(juce::roundToInt(v)); });
+        kVoices.slider().setDoubleClickReturnValue(true, prefix == "oscA" ? 3.0 : 1.0);
+        kDetune.attach(apvts, prefix + "_detune", pct);
+        kBlend.attach(apvts, prefix + "_blend", pct);
         kWarp1.makePlaceholder();
         kWarp2.makePlaceholder();
         for (auto* k : {&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend})
-            oscA.addAndMakeVisible(*k);
+            addAndMakeVisible(*k);
 
+        fOct.attach(apvts, prefix + "_oct", signedInt);
+        fSemi.attach(apvts, prefix + "_semi", signedInt);
+        fFine.attach(apvts, prefix + "_fine", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 0) + " ct"; });
+        fPhase.attach(apvts, prefix + "_phase", pct);
+        fRand.attach(apvts, prefix + "_rand", pct);
+        fHp.makePlaceholder();
         for (auto* f : {&fOct, &fSemi, &fFine, &fPhase, &fRand, &fHp})
         {
-            f->makePlaceholder();
-            oscA.addAndMakeVisible(*f);
+            f->setDoubleClickReturnValue(true, 0.0);
+            addAndMakeVisible(*f);
         }
-        for (auto* b : {&bPhase0, &bPhase1, &bWarpA, &bWarpB, &bSoft})
+        for (auto* b : {&bPhase0, &bPhase1, &bWarpA, &bWarpB})
         {
             b->setEnabled(false);
-            oscA.addAndMakeVisible(*b);
+            addAndMakeVisible(*b);
         }
-
-        // Osc B completo pero sin función (fase 2)
-        oscB.addAndMakeVisible(oscBInfo);
-        oscBInfo.setText(U("Segundo oscilador con tabla propia, afinación, unison y fase.\nLlega en la fase 2."),
-                         juce::dontSendNotification);
-        oscBInfo.setJustificationType(juce::Justification::centred);
-        oscBInfo.setFont(boldFont(11.0f));
-        oscBInfo.setColour(juce::Label::textColourId, col::dim);
-
-        // Sub: Nivel funciona; el resto llega en la fase 2
-        sub.addAndMakeVisible(subView);
-        sub.addAndMakeVisible(noiseView);
-        kSubLevel.attach(apvts, "sub_level", pct);
-        kSubTune.makePlaceholder();
-        kNoiseLevel.makePlaceholder();
-        kNoiseTone.makePlaceholder();
-        for (auto* k : {&kSubLevel, &kSubTune, &kNoiseLevel, &kNoiseTone})
-            sub.addAndMakeVisible(*k);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds();
-        const int gap = 12;
-        oscA.setBounds(r.removeFromLeft(417));
-        r.removeFromLeft(gap);
-        oscB.setBounds(r.removeFromLeft(417));
-        r.removeFromLeft(gap);
-        sub.setBounds(r);
-
-        // Osc A
-        auto a = oscA.inner();
+        auto a = inner();
         table.setBounds(a.removeFromTop(26));
         a.removeFromTop(6);
         view.setBounds(a.removeFromTop(150));
@@ -443,47 +435,163 @@ public:
             chips.removeFromLeft(6);
         }
         a.removeFromTop(6);
-        spread({&kPos, &kWarp1, &kWarp2, &kLevel}, a.removeFromTop(78));
-        spread({&kVoices, &kDetune, &kBlend}, a.removeFromTop(78));
-        auto f = a.removeFromTop(26);
-        spread({&fOct, &fSemi, &fFine}, f, 24);
+        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel}, a.removeFromTop(78));
+        spreadRow({&kVoices, &kDetune, &kBlend}, a.removeFromTop(78));
+        spreadRow({&fOct, &fSemi, &fFine}, a.removeFromTop(26), 24);
         a.removeFromTop(4);
-        spread({&fPhase, &fRand, &fHp}, a.removeFromTop(26), 24);
-
-        // Osc B
-        oscBInfo.setBounds(oscB.inner());
-
-        // Sub y ruido
-        auto s = sub.inner();
-        subView.setBounds(s.removeFromTop(64));
-        s.removeFromTop(6);
-        spread({&kSubLevel, &kSubTune}, s.removeFromTop(78));
-        s.removeFromTop(10);
-        noiseView.setBounds(s.removeFromTop(64));
-        s.removeFromTop(6);
-        spread({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(78));
+        spreadRow({&fPhase, &fRand, &fHp}, a.removeFromTop(26), 24);
     }
 
 private:
-    static void spread(std::initializer_list<juce::Component*> items, juce::Rectangle<int> area, int height = 0)
+    WavetableView view;
+    juce::TextButton table;
+    Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend;
+    Field fOct, fSemi, fFine, fPhase, fRand, fHp;
+    juce::TextButton bPhase0, bPhase1, bWarpA, bWarpB;
+};
+
+// ---------------------------------------------------------------- Pantalla OSC
+class OscPage : public juce::Component
+{
+public:
+    explicit OscPage(APVTS& apvts)
+        : oscA(apvts, "oscA", "OSC A", col::teal), oscB(apvts, "oscB", "OSC B", col::pink),
+          sub("SUB + RUIDO", col::cyan), subView(ShapeView::SubSine, col::cyan),
+          noiseView(ShapeView::Noise, col::grey), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
+          kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey)
     {
-        const int n = int(items.size());
-        const int w = area.getWidth() / n;
-        for (auto* c : items)
+        addAndMakeVisible(oscA);
+        addAndMakeVisible(oscB);
+        addAndMakeVisible(sub);
+        sub.addAndMakeVisible(subView);
+        sub.addAndMakeVisible(noiseView);
+        kSubLevel.attach(apvts, "sub_level", pct);
+        kSubOct.attach(apvts, "sub_oct", [](double v) { return juce::String("-") + juce::String(juce::roundToInt(v)) + " oct"; });
+        kSubOct.slider().setDoubleClickReturnValue(true, 1.0);
+        kNoiseLevel.attach(apvts, "noise_level", pct);
+        kNoiseTone.attach(apvts, "noise_tone", pct);
+        for (auto* k : {&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone})
+            sub.addAndMakeVisible(*k);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        oscA.setBounds(r.removeFromLeft(417));
+        r.removeFromLeft(12);
+        oscB.setBounds(r.removeFromLeft(417));
+        r.removeFromLeft(12);
+        sub.setBounds(r);
+
+        auto s = sub.inner();
+        subView.setBounds(s.removeFromTop(64));
+        s.removeFromTop(6);
+        spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(78));
+        s.removeFromTop(10);
+        noiseView.setBounds(s.removeFromTop(64));
+        s.removeFromTop(6);
+        spreadRow({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(78));
+    }
+
+private:
+    OscPanel oscA, oscB;
+    Panel sub;
+    ShapeView subView, noiseView;
+    Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
+};
+
+// ---------------------------------------------------------------- Pantalla MEZCLA
+class MixStrip : public juce::Component
+{
+public:
+    MixStrip(APVTS& apvts, const juce::String& name, juce::Colour colour, const juce::String& levelId,
+             const juce::String& panId, const juce::String& muteId)
+        : name_(name), colour_(colour), level("Nivel", colour), pan("Pan", colour), mute("MUTE")
+    {
+        level.attach(apvts, levelId, pct);
+        pan.attach(apvts, panId, [](double v) {
+            const int p = juce::roundToInt(v * 100.0);
+            return p == 0 ? juce::String("C") : (p < 0 ? "L" + juce::String(-p) : "R" + juce::String(p));
+        });
+        pan.slider().setDoubleClickReturnValue(true, 0.0);
+        mute.getProperties().set("mute", true);
+        mute.setClickingTogglesState(true);
+        muteAtt = std::make_unique<APVTS::ButtonAttachment>(apvts, muteId, mute);
+        addAndMakeVisible(level);
+        addAndMakeVisible(pan);
+        addAndMakeVisible(mute);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(col::bg0);
+        g.fillRoundedRectangle(b, 12.0f);
+        g.setColour(col::line2);
+        g.drawRoundedRectangle(b, 12.0f, 1.0f);
+        g.setColour(colour_);
+        g.fillRoundedRectangle(14.0f, 14.0f, 4.0f, 16.0f, 2.0f);
+        g.setColour(col::text);
+        g.setFont(boldFont(13.0f, 0.1f));
+        g.drawText(name_, 26, 10, getWidth() - 40, 24, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(14).withTrimmedTop(36);
+        level.setBounds(r.removeFromTop(86));
+        r.removeFromTop(8);
+        pan.setBounds(r.removeFromTop(86));
+        r.removeFromTop(14);
+        mute.setBounds(r.removeFromTop(30));
+    }
+
+private:
+    juce::String name_;
+    juce::Colour colour_;
+    Knob level, pan;
+    juce::TextButton mute;
+    std::unique_ptr<APVTS::ButtonAttachment> muteAtt;
+};
+
+class MixPage : public juce::Component
+{
+public:
+    explicit MixPage(APVTS& apvts)
+        : panel("MEZCLA", col::teal),
+          a(apvts, "OSC A", col::teal, "oscA_level", "mix_pan_a", "mix_mute_a"),
+          b(apvts, "OSC B", col::pink, "oscB_level", "mix_pan_b", "mix_mute_b"),
+          s(apvts, "SUB", col::cyan, "sub_level", "mix_pan_sub", "mix_mute_sub"),
+          n(apvts, "RUIDO", col::grey, "noise_level", "mix_pan_noise", "mix_mute_noise")
+    {
+        addAndMakeVisible(panel);
+        for (auto* c : {&a, &b, &s, &n})
+            panel.addAndMakeVisible(*c);
+        panel.addAndMakeVisible(hint);
+        hint.setText(U("Los niveles son los mismos que en la pestaña OSC. El pan solo existe aquí."),
+                     juce::dontSendNotification);
+        hint.setFont(boldFont(10.0f));
+        hint.setColour(juce::Label::textColourId, col::dim);
+    }
+
+    void resized() override
+    {
+        panel.setBounds(getLocalBounds());
+        auto r = panel.inner();
+        hint.setBounds(r.removeFromBottom(18));
+        r.removeFromBottom(6);
+        const int w = (r.getWidth() - 3 * 12) / 4;
+        for (auto* c : {&a, &b, &s, &n})
         {
-            auto cell = area.removeFromLeft(w);
-            c->setBounds(height > 0 ? cell.reduced(4, 0).withHeight(height) : cell);
+            c->setBounds(r.removeFromLeft(w).withHeight(std::min(r.getHeight(), 300)));
+            r.removeFromLeft(12);
         }
     }
 
-    Panel oscA, oscB, sub;
-    WavetableView view;
-    ShapeView subView, noiseView;
-    juce::TextButton table;
-    juce::Label oscBInfo;
-    Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend, kSubLevel, kSubTune, kNoiseLevel, kNoiseTone;
-    Field fOct, fSemi, fFine, fPhase, fRand, fHp;
-    juce::TextButton bPhase0, bPhase1, bWarpA, bWarpB, bSoft;
+private:
+    Panel panel;
+    MixStrip a, b, s, n;
+    juce::Label hint;
 };
 
 // ---------------------------------------------------------------- Pantallas aún sin función

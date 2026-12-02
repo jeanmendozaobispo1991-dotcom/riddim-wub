@@ -18,8 +18,7 @@ void RiddimWubEditor::Content::paint(juce::Graphics& g)
 
 RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
     : AudioProcessorEditor(&p), proc(p), preset(U("Preset: Init   ▾")), oscPage(p.apvts),
-      mixPage(U("MEZCLA"), U("Mezclador de Osc A, Osc B, Sub y Ruido con volumen, pan y mute.\nLlega en la fase 2."),
-              U("PRÓXIMAMENTE · FASE 2")),
+      mixPage(p.apvts),
       fxPage(U("EFECTOS"),
              U("Rack de 10 efectos: Distorsión, OTT, EQ, Filtro, Shift, Chorus, Flanger, Phaser, Delay y Reverb.\nLlega en la fase 5."),
              U("PRÓXIMAMENTE · FASE 5")),

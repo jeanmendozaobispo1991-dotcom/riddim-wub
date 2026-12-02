@@ -130,3 +130,7 @@ Lo que no está verificado en fuentes públicas (se mide en las pruebas): el uso
 
 JUCE 8 se distribuye bajo AGPLv3 o licencia comercial. Si publicas el .vst3 sin comprar la
 licencia comercial, el código del plugin también debe ser abierto bajo AGPLv3.
+
+## Estado de la fase 2
+Hecho: Osc B, ruido con tono, sub de -1/-2 octavas, afinación (octava, semitonos, cents), fase inicial y fase aleatoria, mezclador con nivel, pan y mute por fuente (salida estéril en estéreo), pestaña MEZCLA.
+Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fase 3 y 5), porque ahora no hay nada que lo necesite y solo costaría CPU. pluginval entra en CI junto con ellos.

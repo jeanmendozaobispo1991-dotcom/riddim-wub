@@ -1,5 +1,5 @@
 #pragma once
-// Motor monofónico de la fase 1: Osc A (wavetable con unison) + Sub + ADSR + glide.
+// Motor monofónico (fases 1-2): Osc A y Osc B (wavetable con unison), Sub, Ruido, mezclador con pan, ADSR y glide.
 // C++ puro, sin JUCE. En el hilo de audio no reserva memoria ni usa bloqueos.
 #include "Envelope.h"
 #include "WavetableBank.h"
@@ -11,18 +11,46 @@
 
 namespace rdw {
 
+struct OscTune
+{
+    int oct = 0;        // -4..4
+    int semi = 0;       // -12..12
+    float fine = 0.0f;  // cents, -100..100
+    float phase = 0.0f; // 0..1 fase inicial en cada nota
+    float rand = 0.0f;  // 0..1 cuánta fase aleatoria se suma
+};
+
 struct Params
 {
     float master = 0.75f;
     float glideMs = 35.0f;
     bool legato = false;
 
+    // Osc A
     float oscPos = 0.45f;   // 0..1 posición en la wavetable
     float oscLevel = 0.8f;  // 0..1
     int voices = 3;         // 1..7
     float detune = 0.22f;   // 0..1 (hasta 60 cents)
     float blend = 0.7f;     // 0..1 volumen de las voces laterales
+    OscTune tuneA;
+
+    // Osc B (nivel 0 por defecto: no cambia el sonido de la fase 1)
+    float bPos = 0.3f;
+    float bLevel = 0.0f;
+    int bVoices = 1;
+    float bDetune = 0.22f;
+    float bBlend = 0.7f;
+    OscTune tuneB;
+
+    // Sub y ruido
     float subLevel = 0.7f;  // 0..1
+    int subOct = 1;         // 1 = una octava abajo, 2 = dos octavas abajo
+    float noiseLevel = 0.0f;
+    float noiseTone = 0.6f; // 0 oscuro .. 1 blanco
+
+    // Mezclador: orden A, B, Sub, Ruido
+    std::array<float, 4> pan{{0.0f, 0.0f, 0.0f, 0.0f}}; // -1 izquierda .. 1 derecha
+    std::array<bool, 4> mute{{false, false, false, false}};
 
     float attackMs = 0.0f;
     float decayMs = 120.0f;
@@ -42,6 +70,8 @@ public:
         value_ += (target_ - value_) * coef_;
         return value_;
     }
+    // true si el valor ya llegó a cero y su destino es cero: se puede saltar el procesado
+    bool silent() const noexcept { return target_ == 0.0f && value_ < 1.0e-4f; }
 
 private:
     float value_ = 0.0f, target_ = 0.0f, coef_ = 0.01f;
@@ -86,6 +116,20 @@ inline float readWavetable(const WavetableBank& bank, double phase, double inc, 
     return sa + (sc - sa) * t;
 }
 
+// Generador de números pseudoaleatorios sin reservas (xorshift32)
+struct Rng
+{
+    uint32_t s = 0x9E3779B9u;
+    float next01() noexcept
+    {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return float(s >> 8) * (1.0f / 16777216.0f);
+    }
+    float nextBipolar() noexcept { return next01() * 2.0f - 1.0f; }
+};
+
 class UnisonOsc
 {
 public:
@@ -112,11 +156,11 @@ public:
     }
 
     // Fases repartidas con la proporción áurea: reparto parejo y siempre igual en cada nota
-    void reset(double startPhase) noexcept
+    void reset(double startPhase, float rand, Rng& rng) noexcept
     {
         for (int i = 0; i < kMaxVoices; ++i)
         {
-            double p = startPhase + double(i) * 0.6180339887498949;
+            double p = startPhase + double(i) * 0.6180339887498949 + double(rand) * double(rng.next01());
             phase_[size_t(i)] = p - std::floor(p);
         }
     }
@@ -151,29 +195,49 @@ public:
         sr_ = std::max(8000.0, sampleRate);
         invSr_ = 1.0 / sr_;
         env_.prepare(sr_);
-        master_.prepare(sr_);
-        oscLevel_.prepare(sr_);
-        subLevel_.prepare(sr_);
-        pos_.prepare(sr_);
+        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_})
+            sm->prepare(sr_);
+        for (auto& sm : pan_)
+            sm.prepare(sr_);
         setParams(p_);
         master_.snap(p_.master);
-        oscLevel_.snap(p_.oscLevel);
-        subLevel_.snap(p_.subLevel);
-        pos_.snap(p_.oscPos);
-        unison_.reset(0.0);
+        posA_.snap(p_.oscPos);
+        posB_.snap(p_.bPos);
+        lvA_.snap(target(0, p_.oscLevel));
+        lvB_.snap(target(1, p_.bLevel));
+        lvS_.snap(target(2, p_.subLevel));
+        lvN_.snap(target(3, p_.noiseLevel));
+        for (size_t i = 0; i < 4; ++i)
+            pan_[i].snap(p_.pan[i]);
+        rng_ = Rng{};
+        noiseLp_ = 0.0f;
+        resetOscs();
         allNotesOff();
         env_.reset();
-        dcX_ = dcY_ = 0.0f;
+        dcXl_ = dcYl_ = dcXr_ = dcYr_ = 0.0f;
     }
 
     void setParams(const Params& p) noexcept
     {
         p_ = p;
         master_.setTarget(p.master);
-        oscLevel_.setTarget(p.oscLevel);
-        subLevel_.setTarget(p.subLevel);
-        pos_.setTarget(p.oscPos);
-        unison_.setConfig(p.voices, p.detune, p.blend);
+        posA_.setTarget(p.oscPos);
+        posB_.setTarget(p.bPos);
+        lvA_.setTarget(target(0, p.oscLevel));
+        lvB_.setTarget(target(1, p.bLevel));
+        lvS_.setTarget(target(2, p.subLevel));
+        lvN_.setTarget(target(3, p.noiseLevel));
+        for (size_t i = 0; i < 4; ++i)
+            pan_[i].setTarget(std::clamp(p.pan[i], -1.0f, 1.0f));
+        unisonA_.setConfig(p.voices, p.detune, p.blend);
+        unisonB_.setConfig(p.bVoices, p.bDetune, p.bBlend);
+        tuneA_ = tuneRatio(p.tuneA);
+        tuneB_ = tuneRatio(p.tuneB);
+        subMul_ = (p.subOct >= 2) ? 0.25 : 0.5;
+        // Tono del ruido: filtro de un polo, de 200 Hz (oscuro) a todo el espectro (blanco)
+        const double fc = 200.0 * std::pow(100.0, double(std::clamp(p.noiseTone, 0.0f, 1.0f)));
+        noiseCoef_ = (p.noiseTone >= 0.999f) ? 1.0f : float(1.0 - std::exp(-2.0 * kPi * fc * invSr_));
+        noiseGain_ = 1.0f / std::sqrt(noiseCoef_ / (2.0f - noiseCoef_)); // mismo volumen con cualquier tono
         env_.setParams(p.attackMs, p.decayMs, p.sustain, p.releaseMs);
         glideCoef_ = (p.glideMs <= 0.01f)
                          ? 1.0
@@ -198,7 +262,7 @@ public:
         {
             if (!wasHeld && !env_.isActive())
                 curSemi_ = targetSemi_; // sin deslizar desde una nota vieja
-            unison_.reset(0.0);
+            resetOscs();
             subPhase_ = 0.0;
             env_.gateOn();
         }
@@ -222,44 +286,98 @@ public:
     bool isActive() const noexcept { return env_.isActive(); }
     double currentSemitone() const noexcept { return curSemi_; }
 
-    // Genera n muestras mono
-    void render(float* out, int n) noexcept
+    // Salida mono (canal izquierdo): la usan las pruebas y los buses mono
+    void render(float* out, int n) noexcept { renderStereo(out, nullptr, n); }
+
+    // Genera n muestras estéreo. `right` puede ser nullptr
+    void renderStereo(float* left, float* right, int n) noexcept
     {
         constexpr float kMixScale = 0.3f; // margen para que el unison no sature
         for (int i = 0; i < n; ++i)
         {
             if (!env_.isActive()) // sin voz: no se procesa nada
             {
-                out[i] = 0.0f;
+                left[i] = 0.0f;
+                if (right)
+                    right[i] = 0.0f;
                 continue;
             }
 
             curSemi_ += (targetSemi_ - curSemi_) * glideCoef_;
             const double freq = 440.0 * std::exp2((curSemi_ - 69.0) / 12.0);
             const double inc = std::min(freq * invSr_, 0.49);
-
             const float env = env_.process();
-            const float osc = unison_.process(bank_, inc, pos_.next());
 
-            const float sub = float(std::sin(2.0 * kPi * subPhase_));
-            subPhase_ += inc * 0.5;
+            const float la = lvA_.next(), lb = lvB_.next(), ls = lvS_.next(), ln = lvN_.next();
+            const float pa = posA_.next(), pb = posB_.next();
+
+            float sa = 0.0f, sb = 0.0f, ss = 0.0f, sn = 0.0f;
+            if (!lvA_.silent())
+                sa = la * unisonA_.process(bank_, std::min(inc * tuneA_, 0.49), pa);
+
+            if (!lvB_.silent())
+                sb = lb * unisonB_.process(bank_, std::min(inc * tuneB_, 0.49), pb);
+
+            if (!lvS_.silent())
+            {
+                ss = ls * float(std::sin(2.0 * kPi * subPhase_));
+            }
+            subPhase_ += inc * subMul_;
             if (subPhase_ >= 1.0)
                 subPhase_ -= 1.0;
 
-            float y = (oscLevel_.next() * osc + subLevel_.next() * sub) * env * velGain_ * master_.next() * kMixScale;
+            if (!lvN_.silent())
+            {
+                noiseLp_ += noiseCoef_ * (0.5f * rng_.nextBipolar() - noiseLp_);
+                sn = ln * noiseLp_ * noiseGain_;
+            }
 
-            // Filtro de continua y protección final
-            const float dc = y - dcX_ + 0.995f * dcY_;
-            dcX_ = y;
-            dcY_ = dc;
-            y = std::isfinite(dc) ? std::clamp(dc, -1.0f, 1.0f) : 0.0f;
-            if (!std::isfinite(dc))
-                dcX_ = dcY_ = 0.0f;
-            out[i] = y;
+            const float src[4] = {sa, sb, ss, sn};
+            float l = 0.0f, r = 0.0f;
+            for (size_t k = 0; k < 4; ++k)
+            {
+                const float pn = pan_[k].next();
+                l += src[k] * (1.0f - std::max(0.0f, pn)); // pan de balance: el centro no cambia el nivel
+                r += src[k] * (1.0f - std::max(0.0f, -pn));
+            }
+            const float g = env * velGain_ * master_.next() * kMixScale;
+            left[i] = protect(l * g, dcXl_, dcYl_);
+            const float yr = protect(r * g, dcXr_, dcYr_);
+            if (right)
+                right[i] = yr;
         }
     }
 
 private:
+    float target(size_t k, float level) const noexcept { return p_.mute[k] ? 0.0f : level; }
+
+    static double tuneRatio(const OscTune& t) noexcept
+    {
+        const double semis = double(std::clamp(t.oct, -4, 4) * 12 + std::clamp(t.semi, -12, 12)) +
+                             double(std::clamp(t.fine, -100.0f, 100.0f)) * 0.01;
+        return std::exp2(semis / 12.0);
+    }
+
+    void resetOscs() noexcept
+    {
+        unisonA_.reset(double(p_.tuneA.phase), p_.tuneA.rand, rng_);
+        unisonB_.reset(double(p_.tuneB.phase), p_.tuneB.rand, rng_);
+    }
+
+    // Filtro de continua y protección final
+    static float protect(float y, float& x1, float& y1) noexcept
+    {
+        const float dc = y - x1 + 0.995f * y1;
+        x1 = y;
+        y1 = dc;
+        if (!std::isfinite(dc))
+        {
+            x1 = y1 = 0.0f;
+            return 0.0f;
+        }
+        return std::clamp(dc, -1.0f, 1.0f);
+    }
+
     void removeNote(int note) noexcept
     {
         int w = 0;
@@ -270,16 +388,20 @@ private:
     }
 
     WavetableBank bank_;
-    UnisonOsc unison_;
+    UnisonOsc unisonA_, unisonB_;
     Adsr env_;
-    Smoother master_, oscLevel_, subLevel_, pos_;
+    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_;
+    std::array<Smoother, 4> pan_;
     Params p_;
+    Rng rng_;
 
     double sr_ = 44100.0, invSr_ = 1.0 / 44100.0;
     double curSemi_ = 60.0, targetSemi_ = 60.0, glideCoef_ = 1.0;
+    double tuneA_ = 1.0, tuneB_ = 1.0, subMul_ = 0.5;
     double subPhase_ = 0.0;
+    float noiseLp_ = 0.0f, noiseCoef_ = 1.0f, noiseGain_ = 1.0f;
     float velGain_ = 1.0f;
-    float dcX_ = 0.0f, dcY_ = 0.0f;
+    float dcXl_ = 0.0f, dcYl_ = 0.0f, dcXr_ = 0.0f, dcYr_ = 0.0f;
 
     std::array<uint8_t, 16> notes_{};
     int count_ = 0;
