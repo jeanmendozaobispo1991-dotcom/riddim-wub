@@ -474,10 +474,112 @@ float RiddimWubProcessor::presetShapeValue(int kind, int i)
     }
 }
 
+float RiddimWubProcessor::evalNodes(const std::vector<ShapeNode>& n, float x) noexcept
+{
+    if (n.empty())
+        return 0.0f;
+    if (x <= n.front().x)
+        return n.front().y;
+    for (size_t j = 0; j + 1 < n.size(); ++j)
+    {
+        if (x < n[j + 1].x)
+        {
+            const float w = n[j + 1].x - n[j].x;
+            const float t = w > 1.0e-6f ? (x - n[j].x) / w : 1.0f;
+            return n[j].y + (n[j + 1].y - n[j].y) * std::pow(std::clamp(t, 0.0f, 1.0f), n[j].k);
+        }
+    }
+    return n.back().y;
+}
+
+// Simplifica la tabla a pocos puntos (Ramer-Douglas-Peucker)
+std::vector<RiddimWubProcessor::ShapeNode> RiddimWubProcessor::nodesFromTable(const float* table)
+{
+    constexpr int N = kShapePoints;
+    std::vector<float> yv(N + 1);
+    for (int i = 0; i <= N; ++i)
+        yv[size_t(i)] = table[i % N];
+    std::vector<char> keep(N + 1, 0);
+    keep[0] = keep[N] = 1;
+    constexpr float tol = 0.035f;
+    std::vector<std::pair<int, int>> stack{{0, N}};
+    while (!stack.empty())
+    {
+        const auto [a, b] = stack.back();
+        stack.pop_back();
+        float worst = 0.0f;
+        int wi = -1;
+        for (int i = a + 1; i < b; ++i)
+        {
+            const float t = float(i - a) / float(b - a);
+            const float d = std::abs(yv[size_t(i)] - (yv[size_t(a)] + (yv[size_t(b)] - yv[size_t(a)]) * t));
+            if (d > worst)
+            {
+                worst = d;
+                wi = i;
+            }
+        }
+        if (wi >= 0 && worst > tol)
+        {
+            keep[size_t(wi)] = 1;
+            stack.push_back({a, wi});
+            stack.push_back({wi, b});
+        }
+    }
+    std::vector<ShapeNode> out;
+    for (int i = 0; i <= N; ++i)
+        if (keep[size_t(i)])
+            out.push_back({float(i) / float(N), yv[size_t(i)], 1.0f});
+    return out;
+}
+
+std::vector<RiddimWubProcessor::ShapeNode> RiddimWubProcessor::getNodes(int lfo)
+{
+    auto& v = nodes_[size_t(lfo)];
+    if (!nodesValid_[size_t(lfo)] || v.size() < 2)
+    {
+        float t[kShapePoints];
+        for (int i = 0; i < kShapePoints; ++i)
+            t[i] = getShape(lfo, i);
+        v = nodesFromTable(t);
+        nodesValid_[size_t(lfo)] = true;
+    }
+    return v;
+}
+
+void RiddimWubProcessor::setNodes(int lfo, std::vector<ShapeNode> n)
+{
+    if (n.size() < 2)
+        return;
+    std::sort(n.begin(), n.end(), [](const ShapeNode& a, const ShapeNode& b) { return a.x < b.x; });
+    n.front().x = 0.0f;
+    n.back().x = 1.0f;
+    for (auto& q : n)
+    {
+        q.y = juce::jlimit(-1.0f, 1.0f, q.y);
+        q.k = juce::jlimit(0.1f, 10.0f, q.k);
+    }
+    for (int i = 0; i < kShapePoints; ++i)
+        shapes_[size_t(lfo)][size_t(i)].store(juce::jlimit(-1.0f, 1.0f, evalNodes(n, float(i) / float(kShapePoints))));
+    nodes_[size_t(lfo)] = std::move(n);
+    nodesValid_[size_t(lfo)] = true;
+}
+
 void RiddimWubProcessor::fillShapePreset(int lfo, int kind)
 {
+    nodesValid_[size_t(lfo)] = false;
     for (int i = 0; i < kShapePoints; ++i)
         shapes_[size_t(lfo)][size_t(i)].store(presetShapeValue(kind, i));
+    // Las formas básicas se guardan con pocos puntos limpios (y curvas), como en Serum/Vital
+    switch (kind)
+    {
+    case 0: setNodes(lfo, {{0.0f, 0.0f, 0.5f}, {0.25f, 1.0f, 1.77f}, {0.5f, 0.0f, 0.5f}, {0.75f, -1.0f, 1.77f}, {1.0f, 0.0f, 1.0f}}); break;
+    case 1: setNodes(lfo, {{0.0f, 0.0f, 1.0f}, {0.25f, 1.0f, 1.0f}, {0.75f, -1.0f, 1.0f}, {1.0f, 0.0f, 1.0f}}); break;
+    case 2: setNodes(lfo, {{0.0f, -1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}); break;
+    case 3: setNodes(lfo, {{0.0f, 1.0f, 1.0f}, {1.0f, -1.0f, 1.0f}}); break;
+    case 4: setNodes(lfo, {{0.0f, 1.0f, 1.0f}, {0.5f, 1.0f, 1.0f}, {0.5f, -1.0f, 1.0f}, {1.0f, -1.0f, 1.0f}}); break;
+    default: break;
+    }
 }
 
 juce::String RiddimWubProcessor::shapeToString(int lfo) const
@@ -495,6 +597,7 @@ bool RiddimWubProcessor::shapeFromString(int lfo, const juce::String& text)
         return false;
     for (int i = 0; i < kShapePoints; ++i)
         setShape(lfo, i, parts[i].getFloatValue());
+    nodesValid_[size_t(lfo)] = false;
     return true;
 }
 
@@ -533,7 +636,13 @@ void RiddimWubProcessor::syncExtraToState()
         mods.add(juce::String(kDefs[e.dest].id) + "," + juce::String(e.src) + "," + juce::String(e.amount, 4));
     apvts.state.setProperty("rdw_mod", mods.joinIntoString(";"), nullptr);
     for (int i = 0; i < 3; ++i)
+    {
         apvts.state.setProperty("rdw_lfo" + juce::String(i + 1), shapeToString(i), nullptr);
+        juce::StringArray nn;
+        for (const auto& q : getNodes(i))
+            nn.add(juce::String(q.x, 4) + "," + juce::String(q.y, 4) + "," + juce::String(q.k, 3));
+        apvts.state.setProperty("rdw_nodes" + juce::String(i + 1), nn.joinIntoString(";"), nullptr);
+    }
     juce::StringArray ord;
     for (int i = 0; i < 10; ++i)
         ord.add(juce::String(order_[size_t(i)].load()));
@@ -545,8 +654,12 @@ void RiddimWubProcessor::loadExtraFromState()
     // Primero se lee todo: asignar modulaciones reescribe esas propiedades del estado
     const auto mods = apvts.state.getProperty("rdw_mod").toString();
     juce::String shapeText[3];
+    juce::String nodeText[3];
     for (int i = 0; i < 3; ++i)
+    {
         shapeText[i] = apvts.state.getProperty("rdw_lfo" + juce::String(i + 1)).toString();
+        nodeText[i] = apvts.state.getProperty("rdw_nodes" + juce::String(i + 1)).toString();
+    }
     const auto orderText = apvts.state.getProperty("rdw_fxorder").toString();
 
     for (auto& d : mod_)
@@ -574,6 +687,18 @@ void RiddimWubProcessor::loadExtraFromState()
     {
         if (shapeText[i].isEmpty() || !shapeFromString(i, shapeText[i]))
             fillShapePreset(i, kinds[i]);
+        else if (nodeText[i].isNotEmpty())
+        {
+            std::vector<ShapeNode> nn;
+            for (const auto& item : juce::StringArray::fromTokens(nodeText[i], ";", ""))
+            {
+                const auto f = juce::StringArray::fromTokens(item, ",", "");
+                if (f.size() == 3)
+                    nn.push_back({f[0].getFloatValue(), f[1].getFloatValue(), f[2].getFloatValue()});
+            }
+            if (nn.size() >= 2)
+                setNodes(i, nn);
+        }
     }
 
     const auto ord = juce::StringArray::fromTokens(orderText, ",", "");

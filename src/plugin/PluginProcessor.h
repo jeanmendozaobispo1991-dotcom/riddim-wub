@@ -103,7 +103,23 @@ public:
     // ---- Formas de los LFO
     static constexpr int kShapePoints = rdw::Lfo::kTable;
     float getShape(int lfo, int i) const noexcept { return shapes_[size_t(lfo)][size_t(i)].load(std::memory_order_relaxed); }
-    void setShape(int lfo, int i, float v) noexcept { shapes_[size_t(lfo)][size_t(i)].store(juce::jlimit(-1.0f, 1.0f, v)); }
+    void setShape(int lfo, int i, float v) noexcept
+    {
+        shapes_[size_t(lfo)][size_t(i)].store(juce::jlimit(-1.0f, 1.0f, v));
+        nodesValid_[size_t(lfo)] = false; // se dibujó a mano: los puntos se vuelven a deducir
+    }
+
+    // Forma por puntos (estilo Serum/Vital): cada punto tiene x e y (-1..1) y la curva hacia el siguiente un exponente k
+    // (1 = recta; k<1 sube rápido, k>1 sube lento). Se convierte a la tabla de 64 valores que lee el LFO.
+    struct ShapeNode
+    {
+        float x = 0.0f, y = 0.0f, k = 1.0f;
+    };
+    void beginShapeEdit() {}
+    std::vector<ShapeNode> getNodes(int lfo);
+    void setNodes(int lfo, std::vector<ShapeNode> nodes);
+    static float evalNodes(const std::vector<ShapeNode>& n, float x) noexcept;
+    static std::vector<ShapeNode> nodesFromTable(const float* table);
     void commitShapes(); // guarda las formas en el estado del proyecto
     void fillShapePreset(int lfo, int kind);
     static float presetShapeValue(int kind, int i);
@@ -151,6 +167,8 @@ private:
     std::array<std::array<Slot, kSlots>, pid::COUNT> mod_;
 
     std::array<std::array<std::atomic<float>, kShapePoints>, 3> shapes_;
+    std::array<std::vector<ShapeNode>, 3> nodes_;
+    std::array<bool, 3> nodesValid_{{false, false, false}};
     std::array<std::atomic<int>, 10> order_;
     std::array<std::atomic<float>, rdw::kNumModSources> live_;
     std::array<std::atomic<float>, 3> livePhase_;

@@ -165,21 +165,56 @@ public:
         g.drawHorizontalLine(juce::roundToInt(H * 0.5f), 4.0f, W - 4.0f);
 
         const int n = RiddimWubProcessor::kShapePoints;
+        const auto nodes = proc_.getNodes(lfo_);
+        const auto yOf = [&](float v) { return H * (0.5f - 0.46f * v); };
         juce::Path p;
-        for (int i = 0; i <= n; ++i)
+        constexpr int steps = 220;
+        for (int i = 0; i <= steps; ++i)
         {
-            const float v = proc_.getShape(lfo_, i % n);
-            const float x = W * float(i) / float(n), y = H * (0.5f - 0.46f * v);
-            i == 0 ? p.startNewSubPath(x, y) : p.lineTo(x, y);
+            const float x = float(i) / float(steps);
+            const float xx = W * x, yy = yOf(RiddimWubProcessor::evalNodes(nodes, x));
+            i == 0 ? p.startNewSubPath(xx, yy) : p.lineTo(xx, yy);
         }
         juce::Path fill(p);
         fill.lineTo(W, H * 0.5f);
         fill.lineTo(0.0f, H * 0.5f);
         fill.closeSubPath();
-        g.setColour(colour_.withAlpha(0.18f));
+        g.setColour(colour_.withAlpha(0.22f));
         g.fillPath(fill);
         g.setColour(colour_);
         g.strokePath(p, juce::PathStrokeType(2.0f));
+
+        // Puntos y asas de curvatura (como en Vital/Serum)
+        if (!pen_)
+        {
+            for (size_t j = 0; j + 1 < nodes.size(); ++j)
+            {
+                const auto h = handlePos(nodes, j, W, H);
+                if (h.x < 0.0f)
+                    continue;
+                const bool hot = int(j) == hoverHandle_ || int(j) == dragHandle_;
+                g.setColour(col::bg0);
+                g.fillEllipse(h.x - 4.0f, h.y - 4.0f, 8.0f, 8.0f);
+                g.setColour(hot ? col::text : colour_.withAlpha(0.8f));
+                g.drawEllipse(h.x - 4.0f, h.y - 4.0f, 8.0f, 8.0f, 1.4f);
+            }
+            for (size_t j = 0; j < nodes.size(); ++j)
+            {
+                const float x = W * nodes[j].x, y = yOf(nodes[j].y);
+                const bool hot = int(j) == hoverNode_ || int(j) == dragNode_;
+                const float r = hot ? 6.5f : 5.0f;
+                g.setColour(colour_);
+                g.fillEllipse(x - r, y - r, 2.0f * r, 2.0f * r);
+                g.setColour(hot ? col::text : col::bg0);
+                g.drawEllipse(x - r, y - r, 2.0f * r, 2.0f * r, 1.6f);
+            }
+        }
+        else
+        {
+            g.setColour(col::yellow.withAlpha(0.9f));
+            g.setFont(boldFont(9.0f, 0.05f));
+            g.drawText(U("LÁPIZ · arrastra para dibujar"), juce::Rectangle<int>(8, int(H) - 18, int(W) - 40, 14), juce::Justification::centredLeft);
+        }
 
         // Posición actual: línea, punto sobre la curva y nivel de salida real (tras Rise, Delay y Smooth)
         const float ph = dispPhase_, live = active_ ? dispValue_ : 0.0f;
@@ -255,23 +290,119 @@ public:
         }
     }
 
+    void setPen(bool on)
+    {
+        pen_ = on;
+        repaint();
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (pen_)
+            return;
+        const auto nodes = proc_.getNodes(lfo_);
+        const int hn = hitNode(nodes, e.position), hh = hn >= 0 ? -1 : hitHandle(nodes, e.position);
+        if (hn != hoverNode_ || hh != hoverHandle_)
+        {
+            hoverNode_ = hn;
+            hoverHandle_ = hh;
+            repaint();
+        }
+    }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        hoverNode_ = hoverHandle_ = -1;
+        repaint();
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
         last_ = -1;
-        if (e.getNumberOfClicks() >= 2)
+        dragNode_ = dragHandle_ = -1;
+        if (pen_)
         {
-            proc_.fillShapePreset(lfo_, 0);
-            proc_.commitShapes();
-            repaint();
+            if (!e.mods.isPopupMenu())
+                paintAt(e.position);
             return;
         }
-        paintAt(e.position);
+        auto nodes = proc_.getNodes(lfo_);
+        const int hn = hitNode(nodes, e.position), hh = hn >= 0 ? -1 : hitHandle(nodes, e.position);
+        if (e.mods.isPopupMenu())
+        {
+            showMenu(e.position, hn);
+            return;
+        }
+        if (e.getNumberOfClicks() >= 2)
+        {
+            if (hn >= 0)
+            {
+                if (hn > 0 && hn + 1 < int(nodes.size()))
+                {
+                    nodes.erase(nodes.begin() + hn);
+                    commit(nodes);
+                }
+            }
+            else if (hh >= 0)
+            {
+                nodes[size_t(hh)].k = 1.0f;
+                commit(nodes);
+            }
+            else
+                addNodeAt(nodes, e.position);
+            return;
+        }
+        dragNode_ = hn;
+        dragHandle_ = hh;
+        if (hn < 0 && hh < 0)
+            return;
+        proc_.beginShapeEdit();
     }
-    void mouseDrag(const juce::MouseEvent& e) override { paintAt(e.position); }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (pen_)
+        {
+            paintAt(e.position);
+            return;
+        }
+        if (dragNode_ < 0 && dragHandle_ < 0)
+            return;
+        auto nodes = proc_.getNodes(lfo_);
+        const float W = float(getWidth()), H = shapeH();
+        const bool snap = snap_ && !e.mods.isAltDown();
+        if (dragNode_ >= 0 && size_t(dragNode_) < nodes.size())
+        {
+            auto& q = nodes[size_t(dragNode_)];
+            float v = juce::jlimit(-1.0f, 1.0f, (0.5f - e.position.y / H) / 0.46f);
+            float x = juce::jlimit(0.0f, 1.0f, e.position.x / W);
+            if (snap)
+            {
+                v = std::round((v * 0.5f + 0.5f) * float(gy_)) / float(gy_) * 2.0f - 1.0f;
+                x = std::round(x * float(gx_)) / float(gx_);
+            }
+            q.y = v;
+            if (dragNode_ > 0 && size_t(dragNode_) + 1 < nodes.size())
+                q.x = juce::jlimit(nodes[size_t(dragNode_) - 1].x + 0.004f, nodes[size_t(dragNode_) + 1].x - 0.004f, x);
+        }
+        else if (dragHandle_ >= 0 && size_t(dragHandle_) + 1 < nodes.size())
+        {
+            auto& a = nodes[size_t(dragHandle_)];
+            const auto& b = nodes[size_t(dragHandle_) + 1];
+            const float m = juce::jlimit(-1.0f, 1.0f, (0.5f - e.position.y / H) / 0.46f);
+            if (std::abs(b.y - a.y) > 0.02f)
+            {
+                const float frac = juce::jlimit(0.03f, 0.97f, (m - a.y) / (b.y - a.y));
+                a.k = juce::jlimit(0.15f, 8.0f, std::log(frac) / std::log(0.5f));
+            }
+        }
+        proc_.setNodes(lfo_, nodes);
+        repaint();
+    }
     void mouseUp(const juce::MouseEvent&) override
     {
         last_ = -1;
+        dragNode_ = dragHandle_ = -1;
         proc_.commitShapes();
+        repaint();
     }
 
 private:
@@ -302,6 +433,93 @@ private:
     }
 
     float shapeH() const { return scope_ ? float(getHeight()) - 52.0f : float(getHeight()); }
+
+    using Nodes = std::vector<RiddimWubProcessor::ShapeNode>;
+    float yPix(float v) const { return shapeH() * (0.5f - 0.46f * v); }
+
+    // Asa de curvatura de un tramo: en el punto medio de su curva. x < 0 si el tramo no tiene asa
+    juce::Point<float> handlePos(const Nodes& n, size_t j, float W, float H) const
+    {
+        const auto& a = n[j];
+        const auto& b = n[j + 1];
+        if ((b.x - a.x) * W < 26.0f || std::abs(b.y - a.y) < 0.04f)
+            return {-1.0f, -1.0f};
+        const float v = a.y + (b.y - a.y) * std::pow(0.5f, a.k);
+        return {W * (a.x + b.x) * 0.5f, H * (0.5f - 0.46f * v)};
+    }
+    int hitNode(const Nodes& n, juce::Point<float> p) const
+    {
+        const float W = float(getWidth());
+        for (size_t j = 0; j < n.size(); ++j)
+            if (p.getDistanceFrom({W * n[j].x, yPix(n[j].y)}) < 10.0f)
+                return int(j);
+        return -1;
+    }
+    int hitHandle(const Nodes& n, juce::Point<float> p) const
+    {
+        for (size_t j = 0; j + 1 < n.size(); ++j)
+        {
+            const auto h = handlePos(n, j, float(getWidth()), shapeH());
+            if (h.x >= 0.0f && p.getDistanceFrom(h) < 9.0f)
+                return int(j);
+        }
+        return -1;
+    }
+    void commit(const Nodes& n)
+    {
+        proc_.setNodes(lfo_, n);
+        proc_.commitShapes();
+        repaint();
+    }
+    void addNodeAt(Nodes n, juce::Point<float> p)
+    {
+        float x = juce::jlimit(0.02f, 0.98f, p.x / float(getWidth()));
+        if (snap_)
+            x = juce::jlimit(0.02f, 0.98f, std::round(x * float(gx_)) / float(gx_));
+        for (const auto& q : n)
+            if (std::abs(q.x - x) < 0.01f)
+                return;
+        const float y = RiddimWubProcessor::evalNodes(n, x);
+        size_t at = 1;
+        while (at < n.size() && n[at].x < x)
+            ++at;
+        n.insert(n.begin() + long(at), {x, y, 1.0f});
+        commit(n);
+    }
+    void showMenu(juce::Point<float> pos, int node)
+    {
+        juce::PopupMenu m;
+        auto nodes = proc_.getNodes(lfo_);
+        m.addItem(1, U("Añadir punto aquí"));
+        m.addItem(2, U("Borrar punto"), node > 0 && node + 1 < int(nodes.size()));
+        m.addSeparator();
+        const juce::String names[6] = {"Seno", U("Triángulo"), "Rampa subida", "Sierra bajada", "Cuadrada", "Aleatoria"};
+        for (int k = 0; k < 6; ++k)
+            m.addItem(10 + k, "Forma: " + names[k]);
+        m.addItem(20, U("Reiniciar curvas (rectas)"));
+        m.showMenuAsync(juce::PopupMenu::Options(), [this, pos, node](int r) {
+            auto n = proc_.getNodes(lfo_);
+            if (r == 1)
+                addNodeAt(n, pos);
+            else if (r == 2 && node > 0 && node + 1 < int(n.size()))
+            {
+                n.erase(n.begin() + node);
+                commit(n);
+            }
+            else if (r >= 10 && r < 16)
+            {
+                proc_.fillShapePreset(lfo_, r - 10);
+                proc_.commitShapes();
+                repaint();
+            }
+            else if (r == 20)
+            {
+                for (auto& q : n)
+                    q.k = 1.0f;
+                commit(n);
+            }
+        });
+    }
 
     // Texto con los destinos de este LFO (hasta 3 y "+N")
     juce::String destinations() const
@@ -352,9 +570,10 @@ private:
     std::array<float, kHist> hist_{};
     int head_ = 0, idle_ = 0;
     float lastPhase_ = -1.0f, dispPhase_ = 0.0f, dispValue_ = 0.0f;
-    bool active_ = false;
+    bool active_ = false, pen_ = false;
+    int hoverNode_ = -1, hoverHandle_ = -1, dragNode_ = -1, dragHandle_ = -1;
     int gx_ = 8, gy_ = 4, last_ = -1;
-    bool snap_ = true, scope_ = false;
+    bool snap_ = false, scope_ = false;
 };
 
 // ---------------------------------------------------------------- Cuerpo de un LFO
@@ -366,7 +585,7 @@ public:
           mode_(p.apvts, key("mode"), {"TRIG", "ENV", "OFF"}, srcColour(idx)), sync_(p.apvts, key("sync"), "BPM"),
           dot_(p.apvts, key("dot"), "DOT"), trip_(p.apvts, key("trip"), "TRIP"), rate_("Rate", srcColour(idx)),
           div_("Tiempo", srcColour(idx)), rise_("Rise", srcColour(idx)), delay_("Delay", srcColour(idx)),
-          smooth_("Smooth", srcColour(idx)), fGx_("Grid X"), fGy_("Grid Y"), snap_("SNAP"), save_("GUARDAR"), load_("CARGAR")
+          smooth_("Smooth", srcColour(idx)), fGx_("Grid X"), fGy_("Grid Y"), snap_("SNAP"), pen_(U("LÁPIZ")), save_("GUARDAR"), load_("CARGAR")
     {
         shape_.setScope(!compact);
         addAndMakeVisible(shape_);
@@ -375,6 +594,10 @@ public:
         addAndMakeVisible(dot_);
         addAndMakeVisible(trip_);
 
+        pen_.setClickingTogglesState(true);
+        pen_.setTooltip(U("Lápiz: dibuja la forma a mano. Sin lápiz: puntos arrastrables (doble clic añade o borra, arrastra el círculo del medio para curvar)"));
+        pen_.onClick = [this] { shape_.setPen(pen_.getToggleState()); };
+        addAndMakeVisible(pen_);
         const char* kinds[6] = {"SIN", "TRI", "RMP", "SAW", "SQR", "RND"};
         for (int k = 0; k < 6; ++k)
         {
@@ -426,7 +649,7 @@ public:
             fGx_.onValueChange = upd;
             fGy_.onValueChange = upd;
             snap_.setClickingTogglesState(true);
-            snap_.setToggleState(true, juce::dontSendNotification);
+            snap_.setToggleState(false, juce::dontSendNotification);
             snap_.onClick = upd;
             addAndMakeVisible(snap_);
             addAndMakeVisible(save_);
@@ -446,6 +669,7 @@ public:
             r.removeFromRight(8);
             shape_.setBounds(r.removeFromTop(r.getHeight() - 26));
             r.removeFromTop(4);
+            pen_.setVisible(false);
             const int w = r.getWidth() / 6;
             for (auto* b : presets_)
                 b->setBounds(r.removeFromLeft(w).reduced(1, 0));
@@ -467,6 +691,7 @@ public:
             shape_.setBounds(r.removeFromTop(std::max(100, r.getHeight() - 190)));
             r.removeFromTop(6);
             auto pr = r.removeFromTop(22);
+            pen_.setBounds(pr.removeFromRight(56).reduced(1, 0));
             const int w = pr.getWidth() / 6;
             for (auto* b : presets_)
                 b->setBounds(pr.removeFromLeft(w).reduced(1, 0));
@@ -535,7 +760,7 @@ private:
     ToggleBtn sync_, dot_, trip_;
     Knob rate_, div_, rise_, delay_, smooth_;
     Field fGx_, fGy_;
-    juce::TextButton snap_, save_, load_;
+    juce::TextButton snap_, pen_, save_, load_;
     juce::OwnedArray<juce::TextButton> presets_;
     std::unique_ptr<juce::ParameterAttachment> syncAtt_;
     std::unique_ptr<juce::FileChooser> chooser_;
