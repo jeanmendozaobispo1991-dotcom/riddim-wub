@@ -9,6 +9,7 @@
 #include <complex>
 #include <vector>
 #include <algorithm>
+#include <cstdint>
 
 namespace rdw {
 
@@ -19,13 +20,14 @@ public:
     static constexpr int kFrames = 16;   // cuadros (de saw limpia a growl)
     static constexpr int kMips = 10;     // armónicos: 512, 256, ... 1
     static constexpr int kMaxHarm = 512; // armónicos en el mipmap 0
-    static constexpr int kTables = 8;    // tablas distintas que se pueden elegir
+    static constexpr int kTables = 16;   // tablas distintas que se pueden elegir
 
     WavetableBank() { build(); }
 
     static const char* tableName(int t)
     {
-        static const char* n[kTables] = {"Saw \xe2\x86\x92 Growl", "Saw \xe2\x86\x92 Square", "Vocal A-E-I-O-U", "Metal", "Pulso PWM", "Screech", "Fold", "Sine \xe2\x86\x92 Saw"};
+        static const char* n[kTables] = {"Saw \xe2\x86\x92 Growl", "Saw \xe2\x86\x92 Square", "Vocal A-E-I-O-U", "Metal", "Pulso PWM", "Screech", "Fold", "Sine \xe2\x86\x92 Saw",
+                                       "Basico Sin-Tri-Saw-Sqr", "Peine (comb)", "FM 1:1", "Filtro resonante", "Clarinete (impar-par)", "Growl doble formante", "Aleatoria", "Organo"};
         return n[std::clamp(t, 0, kTables - 1)];
     }
 
@@ -40,6 +42,8 @@ private:
     // Bessel J_n(k) por integración numérica (solo se usa al construir las tablas)
     static double besselJ(int n, double k)
     {
+        if (double(n) > k + 14.0 + 3.0 * std::cbrt(k)) // mas alla del indice, J_n(k) es practicamente cero
+            return 0.0;
         const int steps = 512;
         double sum = 0.0;
         for (int i = 0; i < steps; ++i)
@@ -101,6 +105,65 @@ private:
         }
         case 7: // seno -> saw: los armónicos aparecen poco a poco
             return (1.0 / dh) * std::exp(-(dh - 1.0) * (1.0 - m) * 3.0);
+        case 8: // basico: seno -> triangulo -> sierra -> cuadrada
+        {
+            const double sTri = (h % 2 == 1) ? ((((h - 1) / 2) % 2 == 0) ? 1.0 : -1.0) / (dh * dh) : 0.0;
+            const double sSaw = 1.0 / dh, sSqr = (h % 2 == 1) ? 1.0 / dh : 0.0, sSin = (h == 1) ? 1.0 : 0.0;
+            const double x = m * 3.0;
+            const int a = std::min(int(x), 2);
+            const double t = x - double(a);
+            const double v[4] = {sSin, sTri * 1.2337, sSaw, sSqr};
+            return v[a] + (v[a + 1] - v[a]) * t;
+        }
+        case 9: // peine: la saw con muescas que barren
+            return (1.0 / dh) * (0.08 + 0.92 * std::abs(std::cos(pi * dh * (0.01 + 0.09 * m))));
+        case 10: // FM 1:1: indice creciente (bandas laterales de Bessel)
+        {
+            const double k = 0.1 + 9.0 * m;
+            const double up = besselJ(h + 1, k);
+            return besselJ(h - 1, k) + ((h % 2 == 1) ? up : -up);
+        }
+        case 11: // filtro paso bajo resonante barriendo sobre una saw
+        {
+            const double c = 2.0 + 70.0 * m * m, q = 6.0;
+            const double r = dh / c;
+            const double mag = 1.0 / std::sqrt((1.0 - r * r) * (1.0 - r * r) + (r / q) * (r / q));
+            return (1.0 / dh) * mag;
+        }
+        case 12: // clarinete: solo impares, los pares entran poco a poco
+            return (1.0 / dh) * ((h % 2 == 1) ? 1.0 : 1.3 * m * m);
+        case 13: // growl: dos formantes que se cruzan
+        {
+            const double c1 = 3.0 + 22.0 * m, c2 = 34.0 - 26.0 * m;
+            const double d1 = (dh - c1) / 1.8, d2 = (dh - c2) / 2.6;
+            return std::pow(dh, -0.9) * (0.2 + 4.0 * std::exp(-d1 * d1) + 3.0 * std::exp(-d2 * d2));
+        }
+        case 14: // aleatoria: mezcla entre juegos de armonicos al azar (siempre los mismos)
+        {
+            const auto rnd = [](int set, int hh) {
+                uint32_t x = uint32_t(set) * 2654435761u + uint32_t(hh) * 40503u + 977u;
+                x ^= x >> 15;
+                x *= 2246822519u;
+                x ^= x >> 13;
+                return double(x & 0xffff) / 65535.0;
+            };
+            const double x = m * 3.0;
+            const int a = std::min(int(x), 2);
+            const double t = x - double(a);
+            const double u = rnd(a, h) * (1.0 - t) + rnd(a + 1, h) * t;
+            return (1.0 / std::pow(dh, 0.85)) * (0.1 + 1.6 * u * u);
+        }
+        case 15: // organo: barras de armonicos 1 2 3 4 6 8 10 12 16
+        {
+            static const int bars[9] = {1, 2, 3, 4, 6, 8, 10, 12, 16};
+            for (int i = 0; i < 9; ++i)
+                if (bars[i] == h)
+                {
+                    const double w = 0.5 + 0.5 * std::sin(2.0 * pi * (m * 1.5 + double(i) * 0.17));
+                    return (i == 0 ? 1.0 : 0.15 + 0.85 * w) * (i < 3 ? 1.0 : 0.7);
+                }
+            return 0.0;
+        }
         default: // 0: saw con una cresta de formante que sube y se mueve
         {
             const double centre = 2.0 + 14.0 * m, width = 1.5 + 2.0 * m;

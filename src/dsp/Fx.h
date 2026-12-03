@@ -14,7 +14,7 @@ namespace rdw {
 struct FxParams
 {
     struct Dist { bool on = false; int mode = 1; float drive = 0.3f, mix = 1.0f; } dist;           // 0 Fold 1 Soft 2 Hard
-    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f, up = 0.6f, down = 0.6f, outDb = 0.0f, thresh = 0.5f, attackMs = 3.0f, releaseMs = 90.0f; bool multi = true; } ott;
+    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f, up = 0.6f, down = 0.6f, outDb = 0.0f, thresh = 0.5f, attackMs = 3.0f, releaseMs = 90.0f, xLow = 88.3f, xHigh = 2500.0f; bool multi = true; } ott;
     struct Eq { bool on = false; float low = 0.0f, mid = 0.0f, midFreq = 1000.0f, high = 0.0f; } eq; // dB
     struct Flt { bool on = false; int type = kLowpass; float cutoff = 8000.0f, res = 0.2f, mix = 1.0f; } flt;
     struct Shift { bool on = false; float hz = 0.0f, mix = 1.0f; } shift;
@@ -234,10 +234,7 @@ public:
     void prepare(double sr) noexcept
     {
         sr_ = sr;
-        static constexpr double fq[12] = {kLowX, kLowX, kLowX, kLowX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX};
-        for (auto& ch : xo_)
-            for (int k = 0; k < 12; ++k)
-                ch[size_t(k)].set(fq[k], sr);
+        curLow_ = curHigh_ = 0.0f;
         set(FxParams::Ott{});
         mix_.snap(mix_.tgt);
         out_.snap(out_.tgt);
@@ -247,6 +244,17 @@ public:
     void set(const FxParams::Ott& p) noexcept
     {
         p_ = p;
+        // Cruces movibles: se recalculan solo cuando cambian
+        const float lo = std::clamp(p.xLow, 40.0f, 400.0f), hi = std::clamp(std::max(p.xHigh, lo * 2.0f), 800.0f, 9000.0f);
+        if (std::abs(lo - curLow_) > 1.0e-3f || std::abs(hi - curHigh_) > 1.0e-3f)
+        {
+            curLow_ = lo;
+            curHigh_ = hi;
+            const double fq[12] = {double(lo), double(lo), double(lo), double(lo), double(hi), double(hi), double(hi), double(hi), double(hi), double(hi), double(hi), double(hi)};
+            for (auto& ch : xo_)
+                for (int k = 0; k < 12; ++k)
+                    ch[size_t(k)].set(fq[k], sr_);
+        }
         const double t = std::clamp(double(p.time), 0.0, 1.0);
         const double scale = t < 0.5 ? 0.1 + 1.8 * t : 1.0 + 2.0 * (t - 0.5); // 0.1x .. 1x .. 2x
         static constexpr double bandFac[3] = {1.6, 1.0, 0.6};                    // graves más lentos, agudos más rápidos
@@ -400,7 +408,7 @@ private:
     FxParams::Ott p_;
     std::array<std::array<fxdetail::LpSvf, 12>, 2> xo_{};
     std::array<float, 3> pw_{}, gdb_{}, gain_{{1.0f, 1.0f, 1.0f}}, att_{}, rel_{};
-    float detUp_ = 0.01f, detDn_ = 0.001f;
+    float detUp_ = 0.01f, detDn_ = 0.001f, curLow_ = 0.0f, curHigh_ = 0.0f;
     fxdetail::Slew mix_, out_;
 };
 

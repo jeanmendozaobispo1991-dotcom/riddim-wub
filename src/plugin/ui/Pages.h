@@ -355,14 +355,6 @@ public:
         }
     }
 
-    void visibilityChanged() override
-    {
-        if (isShowing())
-            startTimerHz(30);
-        else
-            stopTimer();
-    }
-
     void paint(juce::Graphics& g) override
     {
         const auto b = getLocalBounds().toFloat();
@@ -630,7 +622,7 @@ public:
         auto knobs = a.removeFromBottom(78);
         a.removeFromBottom(4);
         view.setBounds(a);
-        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend}, knobs);
+        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend, &kStereo}, knobs);
         spreadRow({&fOct, &fSemi, &fFine, &fPhase, &fRand}, fields, 24);
     }
 

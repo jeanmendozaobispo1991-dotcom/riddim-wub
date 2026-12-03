@@ -158,3 +158,6 @@ Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fa
 - Unison estéreo: cada voz tiene su posición (graves a la izquierda, agudos a la derecha) según `oscA_stereo` / `oscB_stereo`; el Sub queda en el centro.
 - Limitador de salida (techo 0.95, ataque inmediato, release 90 ms) y +4 dB de ganancia interna.
 - LFO por puntos (estilo Serum/Vital): cada forma es una lista de puntos {x, y, k} (`ShapeNode`); se rasteriza a la tabla de 64 valores que lee el DSP. Doble clic añade/borra puntos, el círculo del medio de cada tramo curva (exponente k), clic derecho abre menú, LÁPIZ conserva el dibujo a mano. Los puntos se guardan en el estado (`rdw_nodes1..3`); si faltan (proyectos viejos) se deducen de la tabla.
+- Corrección: la vista 3D de la tabla de ondas dejaba de actualizarse al cambiar de tabla (el temporizador se detenía en visibilityChanged); ahora corre siempre. El knob Estéreo no se colocaba en el panel de osciladores.
+- 16 tablas de ondas (nuevas: Basico, Peine, FM 1:1, Filtro resonante, Clarinete, Growl doble formante, Aleatoria, Organo).
+- OTT: cruces movibles (`fx_ott_xlow` 40–400 Hz, `fx_ott_xhigh` 800–9000 Hz) arrastrando las líneas del gráfico; muestra nivel y ganancia por banda solo cuando suena.

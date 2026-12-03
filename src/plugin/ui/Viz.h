@@ -112,44 +112,142 @@ protected:
 class OttGraph : public LiveGraph
 {
 public:
-    OttGraph(RiddimWubProcessor& p, juce::Colour c) : LiveGraph(p.apvts, c, true), proc_(p) {}
+    OttGraph(RiddimWubProcessor& p, juce::Colour c) : LiveGraph(p.apvts, c, true), proc_(p)
+    {
+        const auto bind = [&](const char* id, float& target, std::unique_ptr<juce::ParameterAttachment>& att) {
+            att = std::make_unique<juce::ParameterAttachment>(*p.apvts.getParameter(id), [&target](float v) { target = v; });
+            att->sendInitialUpdate();
+        };
+        bind("fx_ott_xlow", xLow_, aLow_);
+        bind("fx_ott_xhigh", xHigh_, aHigh_);
+    }
 
+    // Las dos líneas verticales (cruces) se arrastran con el ratón; los colores de cada banda muestran su nivel y su ganancia en vivo
     void paint(juce::Graphics& g) override
     {
         paintFrame(g);
-        const auto area = getLocalBounds().toFloat().reduced(8.0f, 16.0f).withTrimmedBottom(14.0f);
-        const char* names[3] = {"88 Hz", "88-2.5k", "2.5k+"};
-        const float colW = area.getWidth() / 3.0f;
-        const float midY = area.getCentreY();
+        const auto area = plot();
+        const float xs[4] = {area.getX(), xOf(xLow_), xOf(xHigh_), area.getRight()};
+        static const char* names[3] = {"GRAVES", "MEDIOS", "AGUDOS"};
+        const juce::Colour cols[3] = {col::orange, col::violet, col::cyan};
+        const bool multi = P("fx_ott_multi") > 0.5f;
+        const float bottom = area.getBottom();
         for (int b = 0; b < 3; ++b)
         {
-            const auto col0 = area.withX(area.getX() + colW * float(b)).withWidth(colW).reduced(5.0f, 0.0f);
-            const float lev = juce::jlimit(-60.0f, 0.0f, proc_.ottLevelDb(b)), gain = juce::jlimit(-24.0f, 24.0f, proc_.ottGainDb(b));
-            // Nivel de entrada de la banda
-            const auto lv = col0.withWidth(col0.getWidth() * 0.45f);
-            g.setColour(col::line);
-            g.fillRoundedRectangle(lv, 3.0f);
-            g.setColour(colour_);
-            const float h = lv.getHeight() * (lev + 60.0f) / 60.0f;
-            g.fillRoundedRectangle(lv.withTop(lv.getBottom() - h), 3.0f);
-            // Ganancia: sube (verde) o baja (naranja) desde la línea central
-            const auto gn = col0.withLeft(lv.getRight() + 4.0f);
-            g.setColour(col::line);
-            g.fillRoundedRectangle(gn, 3.0f);
-            const float gy = midY - gain / 24.0f * (gn.getHeight() * 0.5f);
+            const float x0 = multi ? xs[b] : xs[0], x1 = multi ? xs[b + 1] : xs[3];
+            if (!multi && b > 0)
+                break;
+            const int bi = multi ? b : 1;
+            const bool live = proc_.noteActive();
+            const float lev = live ? juce::jlimit(-60.0f, 0.0f, proc_.ottLevelDb(multi ? b : 0)) : -60.0f;
+            const float gain = live ? juce::jlimit(-30.0f, 30.0f, proc_.ottGainDb(multi ? b : 0)) : 0.0f;
+            const auto yOf = [&](float db) { return area.getY() + area.getHeight() * (0.0f - juce::jlimit(-60.0f, 0.0f, db)) / 60.0f; };
+            const auto c = multi ? cols[b] : colour_;
+            g.setColour(c.withAlpha(0.10f));
+            g.fillRect(juce::Rectangle<float>(x0, area.getY(), x1 - x0, area.getHeight()));
+            // Nivel de entrada de la banda (relleno) y nivel después de la ganancia (línea)
+            g.setColour(c.withAlpha(0.55f));
+            g.fillRect(juce::Rectangle<float>(x0 + 1.0f, yOf(lev), x1 - x0 - 2.0f, bottom - yOf(lev)));
+            const float yo = yOf(lev + gain);
+            g.setColour(col::text);
+            g.fillRect(juce::Rectangle<float>(x0 + 1.0f, yo - 1.0f, x1 - x0 - 2.0f, 2.0f));
             g.setColour(gain >= 0.0f ? col::teal : col::orange);
-            g.fillRoundedRectangle(gn.withTop(std::min(midY, gy)).withBottom(std::max(midY, gy) + 1.0f), 3.0f);
-            g.setColour(col::text.withAlpha(0.6f));
-            g.drawHorizontalLine(juce::roundToInt(midY), gn.getX() - 2.0f, gn.getRight() + 2.0f);
-            g.setColour(col::dim);
             g.setFont(boldFont(9.0f));
-            g.drawText(names[b], juce::Rectangle<float>(col0.getX() - 4.0f, area.getBottom() + 2.0f, col0.getWidth() + 8.0f, 12.0f).toNearestInt(), juce::Justification::centred);
-            g.drawText((gain >= 0 ? "+" : "") + juce::String(gain, 1), juce::Rectangle<float>(gn.getX() - 6.0f, area.getY() - 12.0f, gn.getWidth() + 12.0f, 12.0f).toNearestInt(), juce::Justification::centred);
+            const juce::String label = multi ? juce::String(names[b]) : juce::String("TODA LA BANDA");
+            g.drawText(label, juce::Rectangle<float>(x0, area.getY() + 1.0f, x1 - x0, 11.0f).toNearestInt(), juce::Justification::centred);
+            g.drawText((gain >= 0 ? "+" : "") + juce::String(gain, 1) + " dB", juce::Rectangle<float>(x0, area.getY() + 11.0f, x1 - x0, 11.0f).toNearestInt(), juce::Justification::centred);
+            (void)bi;
         }
+        if (multi)
+        {
+            for (int i = 1; i <= 2; ++i)
+            {
+                const bool hot = drag_ == i || hover_ == i;
+                g.setColour(hot ? col::text : col::text.withAlpha(0.55f));
+                g.fillRect(juce::Rectangle<float>(xs[i] - 1.0f, area.getY(), 2.0f, area.getHeight()));
+                g.fillRoundedRectangle(xs[i] - 4.0f, area.getCentreY() - 9.0f, 8.0f, 18.0f, 3.0f);
+                const float f = i == 1 ? xLow_ : xHigh_;
+                g.setFont(boldFont(9.0f));
+                g.drawText(f >= 1000.0f ? juce::String(f / 1000.0f, 1) + "k" : juce::String(juce::roundToInt(f)),
+                           juce::Rectangle<float>(xs[i] - 22.0f, bottom - 12.0f, 44.0f, 11.0f).toNearestInt(), juce::Justification::centred);
+            }
+        }
+        caption(g, multi ? U("BANDAS · arrastra las líneas") : U("UNA BANDA (MB apagado)"));
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        const int h = hit(e.position.x);
+        if (h != hover_)
+        {
+            hover_ = h;
+            repaint();
+        }
+    }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        hover_ = 0;
+        repaint();
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        drag_ = hit(e.position.x);
+        if (drag_ == 1)
+            aLow_->beginGesture();
+        else if (drag_ == 2)
+            aHigh_->beginGesture();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (drag_ == 0)
+            return;
+        const auto area = plot();
+        const float t = juce::jlimit(0.0f, 1.0f, (e.position.x - area.getX()) / area.getWidth());
+        const float f = 20.0f * std::pow(1000.0f, t);
+        if (drag_ == 1)
+            aLow_->setValueAsPartOfGesture(juce::jlimit(40.0f, std::min(400.0f, xHigh_ * 0.5f), f));
+        else
+            aHigh_->setValueAsPartOfGesture(juce::jlimit(std::max(800.0f, xLow_ * 2.0f), 9000.0f, f));
+        repaint();
+    }
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (drag_ == 1)
+            aLow_->endGesture();
+        else if (drag_ == 2)
+            aHigh_->endGesture();
+        drag_ = 0;
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        const int h = hit(e.position.x);
+        if (h == 1)
+            aLow_->setValueAsCompleteGesture(88.3f);
+        else if (h == 2)
+            aHigh_->setValueAsCompleteGesture(2500.0f);
     }
 
 private:
+    juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced(6.0f, 4.0f).withTrimmedTop(10.0f); }
+    float xOf(float hz) const
+    {
+        const auto a = plot();
+        return a.getX() + a.getWidth() * std::log(hz / 20.0f) / std::log(1000.0f);
+    }
+    int hit(float x) const
+    {
+        if (P("fx_ott_multi") < 0.5f)
+            return 0;
+        const float d1 = std::abs(x - xOf(xLow_)), d2 = std::abs(x - xOf(xHigh_));
+        if (std::min(d1, d2) > 9.0f)
+            return 0;
+        return d1 <= d2 ? 1 : 2;
+    }
+
     RiddimWubProcessor& proc_;
+    float xLow_ = 88.3f, xHigh_ = 2500.0f;
+    int drag_ = 0, hover_ = 0;
+    std::unique_ptr<juce::ParameterAttachment> aLow_, aHigh_;
 };
 
 // ------------------------------------------------------------------ EQ: curva de respuesta

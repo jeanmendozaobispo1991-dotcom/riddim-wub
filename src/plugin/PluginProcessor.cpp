@@ -190,7 +190,7 @@ rdw::FxParams RiddimWubProcessor::toFx(const float* v) const noexcept
     const auto B = [&](int i) { return v[i] > 0.5f; };
     rdw::FxParams f;
     f.dist = {B(pid::fx_dist_on), I(pid::fx_dist_mode), v[pid::fx_dist_drive], v[pid::fx_dist_mix]};
-    f.ott = {B(pid::fx_ott_on), v[pid::fx_ott_depth], v[pid::fx_ott_time], v[pid::fx_ott_mix], v[pid::fx_ott_up], v[pid::fx_ott_down], v[pid::fx_ott_out], v[pid::fx_ott_thresh], v[pid::fx_ott_atk], v[pid::fx_ott_rel], B(pid::fx_ott_multi)};
+    f.ott = {B(pid::fx_ott_on), v[pid::fx_ott_depth], v[pid::fx_ott_time], v[pid::fx_ott_mix], v[pid::fx_ott_up], v[pid::fx_ott_down], v[pid::fx_ott_out], v[pid::fx_ott_thresh], v[pid::fx_ott_atk], v[pid::fx_ott_rel], v[pid::fx_ott_xlow], v[pid::fx_ott_xhigh], B(pid::fx_ott_multi)};
     f.eq = {B(pid::fx_eq_on), v[pid::fx_eq_low], v[pid::fx_eq_mid], v[pid::fx_eq_midfreq], v[pid::fx_eq_high]};
     f.flt = {B(pid::fx_flt_on), I(pid::fx_flt_type), v[pid::fx_flt_cutoff], v[pid::fx_flt_res], v[pid::fx_flt_mix]};
     f.shift = {B(pid::fx_shift_on), v[pid::fx_shift_hz], v[pid::fx_shift_mix]};

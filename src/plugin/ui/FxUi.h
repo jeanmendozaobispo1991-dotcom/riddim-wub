@@ -58,10 +58,10 @@ public:
         auto r = inner();
         if (graph_)
         {
-            graph_->setBounds(r.removeFromTop(knobs_.size() >= 8 ? 78 : 124));
+            graph_->setBounds(r.removeFromTop(knobs_.size() >= 8 ? 92 : 124));
             r.removeFromTop(6);
         }
-        const int cols = knobs_.size() >= 8 ? 4 : 3, cw = r.getWidth() / cols, rowH = 70;
+        const int cols = knobs_.size() >= 8 ? 4 : 3, cw = r.getWidth() / cols, rowH = knobs_.size() >= 8 ? 62 : 70;
         int i = 0;
         for (auto* k : knobs_)
         {
