@@ -821,6 +821,83 @@ static void testFx()
     }
 }
 
+static void testOtt()
+{
+    std::printf("OTT (3 bandas)\n");
+    const double sr = 48000.0;
+    const auto tone = [&](double f, float a, int n) {
+        std::vector<float> v(static_cast<size_t>(n), 0.0f);
+        for (int i = 0; i < n; ++i)
+            v[size_t(i)] = a * float(std::sin(2.0 * rdw::kPi * f * double(i) / sr));
+        return v;
+    };
+    const auto rmsTail = [](const std::vector<float>& v) {
+        double s = 0.0;
+        const size_t a = v.size() / 2;
+        for (size_t i = a; i < v.size(); ++i)
+            s += double(v[i]) * double(v[i]);
+        return std::sqrt(s / double(v.size() - a));
+    };
+    // 1) Sin compresión (depth 0) las tres bandas suman plano: la respuesta no se desvía de 0 dB
+    double worst = 0.0;
+    for (double f : {40.0, 88.0, 200.0, 700.0, 1000.0, 1500.0, 5000.0, 15000.0})
+    {
+        rdw::Ott o;
+        o.prepare(sr);
+        rdw::FxParams::Ott p;
+        p.on = true;
+        p.depth = 0.0f;
+        o.set(p);
+        auto l = tone(f, 0.5f, 48000), r = l;
+        o.process(l.data(), r.data(), int(l.size()));
+        const double db = 20.0 * std::log10(rmsTail(l) / rmsTail(tone(f, 0.5f, 48000)));
+        worst = std::max(worst, std::abs(db));
+    }
+    std::printf("  desviación máxima con depth 0: %.3f dB\n", worst);
+    CHECK(worst < 0.3, "los cruces LR4 suman plano (±0.3 dB)");
+
+    // 2) Comprime lo fuerte y sube lo quedo: menos diferencia de nivel entre un tono fuerte y uno débil
+    for (double f : {60.0, 400.0, 4000.0})
+    {
+        const auto run = [&](float amp) {
+            rdw::Ott o;
+            o.prepare(sr);
+            rdw::FxParams::Ott p;
+            p.on = true;
+            p.depth = 1.0f;
+            p.up = 1.0f;
+            p.down = 1.0f;
+            p.time = 0.3f;
+            o.set(p);
+            auto l = tone(f, amp, 96000), r = l;
+            o.process(l.data(), r.data(), int(l.size()));
+            return rmsTail(l) / rmsTail(tone(f, amp, 96000));
+        };
+        const double loud = 20.0 * std::log10(run(1.0f)), quiet = 20.0 * std::log10(run(0.001f));
+        std::printf("  %5.0f Hz: fuerte %+.1f dB, quedo %+.1f dB\n", f, loud, quiet);
+        CHECK(loud < -3.0, "baja lo fuerte");
+        CHECK(quiet > 6.0, "sube lo quedo");
+    }
+
+    // 3) Sin saltos bruscos: ruido muy variable y todo al máximo no produce valores raros
+    {
+        rdw::Ott o;
+        o.prepare(sr);
+        rdw::FxParams::Ott p;
+        p.on = true;
+        p.depth = 1.0f;
+        p.up = 1.0f;
+        p.down = 1.0f;
+        p.time = 0.0f;
+        o.set(p);
+        auto l = noiseBuf(96000, 11, 0.5f), r = l;
+        for (int i = 20000; i < 30000; ++i)
+            l[size_t(i)] = r[size_t(i)] = 0.0f; // silencio en medio: la subida no debe disparar el nivel
+        o.process(l.data(), r.data(), int(l.size()));
+        CHECK(allFinite(l, 20.0f), "salida finita y acotada con ruido y silencios");
+    }
+}
+
 static void testWarp()
 {
     std::printf("Warp (Bend y Sync)\n");
@@ -883,6 +960,7 @@ int main()
     testFilterInEngine();
     testLfo();
     testFx();
+    testOtt();
     testWarp();
     if (g_failures == 0)
         std::printf("\nTodas las pruebas pasaron.\n");

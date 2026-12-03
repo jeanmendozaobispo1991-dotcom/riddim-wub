@@ -15,6 +15,11 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void selectTab(int index) // también lo usa la prueba automática de capturas
+    {
+        tabs[index]->setToggleState(true, juce::dontSendNotification);
+        showTab(index);
+    }
 
 private:
     class Content : public juce::Component
@@ -30,7 +35,7 @@ private:
     void askSavePreset();
     void updatePresetText();
 
-    static constexpr int kW = 1120, kH = 860;
+    static constexpr int kW = 1120, kH = 940;
 
     rdw::ui::RdwLookAndFeel laf; // primero: debe existir antes y destruirse después que los componentes
     RiddimWubProcessor& proc;
@@ -40,6 +45,7 @@ private:
     juce::OwnedArray<juce::TextButton> tabs;
     juce::Label masterLabel;
     juce::Slider master;
+    juce::TextButton testNote;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAtt;
 
     rdw::ui::OscPage oscPage;
@@ -50,6 +56,7 @@ private:
     rdw::ui::Dock dock;
     juce::Component* pages[5] = {};
     int current = 0;
+    bool testNoteHeld = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RiddimWubEditor)
 };

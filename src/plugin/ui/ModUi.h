@@ -126,7 +126,10 @@ private:
 class ShapeEditor : public juce::Component, private juce::Timer
 {
 public:
-    ShapeEditor(RiddimWubProcessor& p, int lfo, juce::Colour c) : proc_(p), lfo_(lfo), colour_(c) {}
+    ShapeEditor(RiddimWubProcessor& p, int lfo, juce::Colour c) : proc_(p), lfo_(lfo), colour_(c)
+    {
+        startTimerHz(30); // siempre activo: visibilityChanged no avisa cuando se muestra el padre
+    }
 
     void setGrid(int x, int y, bool snap)
     {
@@ -136,50 +139,121 @@ public:
         repaint();
     }
 
-    void visibilityChanged() override
-    {
-        if (isShowing())
-            startTimerHz(30);
-        else
-            stopTimer();
-    }
+    // Con scope = true se reserva abajo una franja que muestra la historia de lo que sale del LFO
+    void setScope(bool on) { scope_ = on; }
 
     void paint(juce::Graphics& g) override
     {
-        const auto b = getLocalBounds().toFloat();
+        const auto full = getLocalBounds().toFloat();
+        auto b = full;
+        juce::Rectangle<float> scopeArea;
+        if (scope_)
+        {
+            scopeArea = b.removeFromBottom(46.0f);
+            b.removeFromBottom(6.0f);
+        }
+        const float W = b.getWidth(), H = b.getHeight();
+
         g.setColour(col::bg0);
         g.fillRoundedRectangle(b, 10.0f);
         g.setColour(col::line);
         for (int i = 1; i < gx_; ++i)
-            g.drawVerticalLine(juce::roundToInt(b.getWidth() * float(i) / float(gx_)), 4.0f, b.getHeight() - 4.0f);
+            g.drawVerticalLine(juce::roundToInt(W * float(i) / float(gx_)), 4.0f, H - 4.0f);
         for (int j = 1; j < gy_; ++j)
-            g.drawHorizontalLine(juce::roundToInt(b.getHeight() * float(j) / float(gy_)), 4.0f, b.getWidth() - 4.0f);
+            g.drawHorizontalLine(juce::roundToInt(H * float(j) / float(gy_)), 4.0f, W - 4.0f);
         g.setColour(col::line2);
-        g.drawHorizontalLine(juce::roundToInt(b.getHeight() * 0.5f), 4.0f, b.getWidth() - 4.0f);
+        g.drawHorizontalLine(juce::roundToInt(H * 0.5f), 4.0f, W - 4.0f);
 
         const int n = RiddimWubProcessor::kShapePoints;
         juce::Path p;
         for (int i = 0; i <= n; ++i)
         {
             const float v = proc_.getShape(lfo_, i % n);
-            const float x = b.getWidth() * float(i) / float(n), y = b.getHeight() * (0.5f - 0.46f * v);
+            const float x = W * float(i) / float(n), y = H * (0.5f - 0.46f * v);
             i == 0 ? p.startNewSubPath(x, y) : p.lineTo(x, y);
         }
         juce::Path fill(p);
-        fill.lineTo(b.getWidth(), b.getHeight() * 0.5f);
-        fill.lineTo(0.0f, b.getHeight() * 0.5f);
+        fill.lineTo(W, H * 0.5f);
+        fill.lineTo(0.0f, H * 0.5f);
         fill.closeSubPath();
         g.setColour(colour_.withAlpha(0.18f));
         g.fillPath(fill);
         g.setColour(colour_);
         g.strokePath(p, juce::PathStrokeType(2.0f));
 
-        // Posición actual del LFO
-        const float ph = proc_.liveLfoPhase(lfo_);
-        g.setColour(col::text.withAlpha(0.7f));
-        g.drawVerticalLine(juce::roundToInt(b.getWidth() * ph), 2.0f, b.getHeight() - 2.0f);
+        // Posición actual: línea, punto sobre la curva y nivel de salida real (tras Rise, Delay y Smooth)
+        const float ph = dispPhase_, live = dispValue_;
+        const float px = W * ph;
+        const float curve = proc_.getShape(lfo_, juce::jlimit(0, n - 1, int(ph * float(n))));
+        g.setColour(col::text.withAlpha(0.35f));
+        g.drawVerticalLine(juce::roundToInt(px), 2.0f, H - 2.0f);
+        const float oy = H * (0.5f - 0.46f * live);
+        g.setColour(col::text.withAlpha(0.5f));
+        g.drawHorizontalLine(juce::roundToInt(oy), px, W - 22.0f);
+        g.setColour(col::text);
+        g.fillEllipse(px - 4.0f, H * (0.5f - 0.46f * curve) - 4.0f, 8.0f, 8.0f);
+        g.setColour(colour_);
+        g.fillEllipse(px - 6.0f, oy - 6.0f, 12.0f, 12.0f);
+        g.setColour(col::bg0);
+        g.drawEllipse(px - 6.0f, oy - 6.0f, 12.0f, 12.0f, 2.0f);
+
+        // Medidor vertical con el valor y su porcentaje
+        const float mx = W - 16.0f;
+        g.setColour(col::line);
+        g.fillRoundedRectangle(mx, 8.0f, 6.0f, H - 16.0f, 3.0f);
+        g.setColour(colour_);
+        const float y0 = H * 0.5f, y1 = H * (0.5f - 0.46f * live);
+        g.fillRoundedRectangle(mx, std::min(y0, y1), 6.0f, std::max(2.0f, std::abs(y1 - y0)), 3.0f);
+        g.setColour(col::text);
+        g.setFont(boldFont(10.0f));
+        g.drawText((live >= 0 ? "+" : "") + juce::String(juce::roundToInt(live * 100.0f)) + "%", juce::Rectangle<int>(int(W) - 70, 6, 50, 14),
+                   juce::Justification::centredRight);
+
+        // A qué perillas está conectado, o un aviso si no lo está
+        g.setFont(boldFont(10.0f));
+        const auto dest = destinations();
+        if (dest.isEmpty())
+        {
+            g.setColour(col::dim.withAlpha(0.8f));
+            g.drawText(W > 330.0f ? U("Sin destino: arrastra el chip del LFO sobre una perilla") : U("Sin destino"), juce::Rectangle<int>(8, 6, int(W) - 80, 14), juce::Justification::centredLeft);
+        }
+        else
+        {
+            g.setColour(colour_);
+            g.drawText(U("→ ") + dest, juce::Rectangle<int>(8, 6, int(W) - 80, 14), juce::Justification::centredLeft);
+        }
+
+        if (preview_)
+        {
+            g.setColour(col::yellow.withAlpha(0.9f));
+            g.setFont(boldFont(9.0f, 0.05f));
+            g.drawText(U("VISTA PREVIA · toca una nota"), juce::Rectangle<int>(8, int(H) - 18, int(W) - 40, 14), juce::Justification::centredLeft);
+        }
         g.setColour(col::line2);
         g.drawRoundedRectangle(b.reduced(0.5f), 10.0f, 1.0f);
+
+        if (scope_)
+        {
+            g.setColour(col::bg0);
+            g.fillRoundedRectangle(scopeArea, 8.0f);
+            g.setColour(col::line);
+            g.drawHorizontalLine(juce::roundToInt(scopeArea.getCentreY()), scopeArea.getX() + 4.0f, scopeArea.getRight() - 4.0f);
+            juce::Path tr;
+            for (int i = 0; i < kHist; ++i)
+            {
+                const float v = hist_[size_t((head_ + i) % kHist)];
+                const float x = scopeArea.getX() + 6.0f + (scopeArea.getWidth() - 12.0f) * float(i) / float(kHist - 1);
+                const float y = scopeArea.getCentreY() - v * (scopeArea.getHeight() * 0.42f);
+                i == 0 ? tr.startNewSubPath(x, y) : tr.lineTo(x, y);
+            }
+            g.setColour(colour_);
+            g.strokePath(tr, juce::PathStrokeType(1.6f));
+            g.setColour(col::dim);
+            g.setFont(boldFont(9.0f));
+            g.drawText(U("SALIDA REAL (últimos 4 s)"), scopeArea.toNearestInt().reduced(8, 2), juce::Justification::topLeft);
+            g.setColour(col::line2);
+            g.drawRoundedRectangle(scopeArea.reduced(0.5f), 8.0f, 1.0f);
+        }
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -202,13 +276,70 @@ public:
     }
 
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override
+    {
+        if (!isShowing())
+            return;
+        // Con una nota sonando se muestra el LFO real. Sin nota el LFO está parado (como en cualquier sintetizador),
+        // así que se muestra una vista previa animada con su velocidad, para ver qué haría
+        const float ph = proc_.liveLfoPhase(lfo_), live = proc_.liveSource(lfo_);
+        idle_ = ph == lastPhase_ ? idle_ + 1 : 0;
+        lastPhase_ = ph;
+        const juce::String k = "lfo" + juce::String(lfo_ + 1) + "_";
+        const auto P = [&](const char* n) { return proc_.apvts.getRawParameterValue(k + n)->load(); };
+        preview_ = idle_ >= 6 && juce::roundToInt(P("mode")) != rdw::kLfoOff;
+        if (preview_)
+        {
+            rdw::LfoParams lp;
+            lp.rateHz = P("rate");
+            lp.sync = P("sync") > 0.5f;
+            lp.div = juce::roundToInt(P("div"));
+            lp.dot = P("dot") > 0.5f;
+            lp.trip = P("trip") > 0.5f;
+            previewPhase_ += float(rdw::lfoHz(lp, proc_.hostBpm()) / 30.0);
+            previewPhase_ -= std::floor(previewPhase_);
+            const int n = RiddimWubProcessor::kShapePoints;
+            const float x = previewPhase_ * float(n);
+            const int i0 = juce::jlimit(0, n - 1, int(x));
+            const float f = x - float(i0);
+            dispPhase_ = previewPhase_;
+            dispValue_ = proc_.getShape(lfo_, i0) * (1.0f - f) + proc_.getShape(lfo_, (i0 + 1) % n) * f;
+        }
+        else
+        {
+            previewPhase_ = ph;
+            dispPhase_ = ph;
+            dispValue_ = live;
+        }
+        hist_[size_t(head_)] = dispValue_;
+        head_ = (head_ + 1) % kHist;
+        repaint();
+    }
+
+    float shapeH() const { return scope_ ? float(getHeight()) - 52.0f : float(getHeight()); }
+
+    // Texto con los destinos de este LFO (hasta 3 y "+N")
+    juce::String destinations() const
+    {
+        juce::StringArray names;
+        for (const auto& m : proc_.allMods())
+            if (m.src == lfo_)
+                names.add(proc_.apvts.getParameter(RiddimWubProcessor::paramId(m.dest))->getName(18) + " " +
+                          (m.amount >= 0 ? "+" : "") + juce::String(juce::roundToInt(m.amount * 100.0f)) + "%");
+        if (names.size() > 3)
+        {
+            const int extra = names.size() - 3;
+            names.removeRange(3, extra);
+            names.add("+" + juce::String(extra));
+        }
+        return names.joinIntoString(", ");
+    }
 
     void paintAt(juce::Point<float> pt)
     {
         const int n = RiddimWubProcessor::kShapePoints;
         const int i = juce::jlimit(0, n - 1, int(pt.x / float(getWidth()) * float(n)));
-        float v = juce::jlimit(-1.0f, 1.0f, (0.5f - pt.y / float(getHeight())) / 0.46f);
+        float v = juce::jlimit(-1.0f, 1.0f, (0.5f - pt.y / shapeH()) / 0.46f);
         if (snap_)
             v = std::round((v * 0.5f + 0.5f) * float(gy_)) / float(gy_) * 2.0f - 1.0f;
         const int from = last_ < 0 ? i : last_;
@@ -232,8 +363,13 @@ private:
     RiddimWubProcessor& proc_;
     int lfo_;
     juce::Colour colour_;
+    static constexpr int kHist = 120;
+    std::array<float, kHist> hist_{};
+    int head_ = 0, idle_ = 0;
+    float lastPhase_ = -1.0f, previewPhase_ = 0.0f, dispPhase_ = 0.0f, dispValue_ = 0.0f;
+    bool preview_ = false;
     int gx_ = 8, gy_ = 4, last_ = -1;
-    bool snap_ = true;
+    bool snap_ = true, scope_ = false;
 };
 
 // ---------------------------------------------------------------- Cuerpo de un LFO
@@ -247,6 +383,7 @@ public:
           div_("Tiempo", srcColour(idx)), rise_("Rise", srcColour(idx)), delay_("Delay", srcColour(idx)),
           smooth_("Smooth", srcColour(idx)), fGx_("Grid X"), fGy_("Grid Y"), snap_("SNAP"), save_("GUARDAR"), load_("CARGAR")
     {
+        shape_.setScope(!compact);
         addAndMakeVisible(shape_);
         addAndMakeVisible(mode_);
         addAndMakeVisible(sync_);

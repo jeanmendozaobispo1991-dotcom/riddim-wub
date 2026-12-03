@@ -14,7 +14,7 @@ namespace rdw {
 struct FxParams
 {
     struct Dist { bool on = false; int mode = 1; float drive = 0.3f, mix = 1.0f; } dist;           // 0 Fold 1 Soft 2 Hard
-    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f; } ott;
+    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f, up = 0.6f, down = 0.6f, outDb = 0.0f; } ott;
     struct Eq { bool on = false; float low = 0.0f, mid = 0.0f, midFreq = 1000.0f, high = 0.0f; } eq; // dB
     struct Flt { bool on = false; int type = kLowpass; float cutoff = 8000.0f, res = 0.2f, mix = 1.0f; } flt;
     struct Shift { bool on = false; float hz = 0.0f, mix = 1.0f; } shift;
@@ -117,6 +117,15 @@ struct LpSvf
         ic2 = 2 * v2 - ic2;
         return v2;
     }
+    // Pasa-bajos y pasa-altos a la vez (2.º orden Butterworth). Dos en cascada dan Linkwitz-Riley de 4.º orden
+    void both(float x, float& low, float& high) noexcept
+    {
+        const float v3 = x - ic2, v1 = a1 * ic1 + a2 * v3, v2 = ic2 + a2 * ic1 + a3 * v3;
+        ic1 = 2 * v1 - ic1;
+        ic2 = 2 * v2 - ic2;
+        low = v2;
+        high = x - k * v1 - v2;
+    }
     void reset() noexcept { ic1 = ic2 = 0; }
 };
 
@@ -212,88 +221,160 @@ private:
 };
 
 // ------------------------------------------------------------------ 2 OTT (compresión multibanda arriba y abajo)
+// Tres bandas con cruces Linkwitz-Riley de 4.º orden (88 Hz y 1 kHz, como el OTT de Xfer). En cada banda:
+//  - por encima del umbral alto se comprime hacia abajo (rodilla suave),
+//  - por debajo del umbral bajo se comprime hacia arriba (sube lo quedo, con tope),
+// y la ganancia se suaviza en dB, con ataque y release que dependen de Time y de la banda.
 class Ott
 {
 public:
+    static constexpr double kLowX = 88.0, kHighX = 1000.0;
+
     void prepare(double sr) noexcept
     {
         sr_ = sr;
-        for (auto& c : xo_)
-        {
-            c[0].set(120.0, sr);
-            c[1].set(2500.0, sr);
-        }
+        // 12 filtros por canal: cruce de 88 Hz (LP y HP de 4.º orden), cruce de 1 kHz sobre lo que queda,
+        // y otro cruce de 1 kHz solo para dar a los graves el mismo desfase
+        static constexpr double fq[12] = {kLowX, kLowX, kLowX, kLowX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX};
+        for (auto& ch : xo_)
+            for (int k = 0; k < 12; ++k)
+                ch[size_t(k)].set(fq[k], sr);
+        set(FxParams::Ott{});
+        mix_.snap(mix_.tgt);
+        out_.snap(out_.tgt);
         reset();
     }
+
     void set(const FxParams::Ott& p) noexcept
     {
         p_ = p;
-        const double t = std::clamp(p.time, 0.0f, 1.0f);
-        att_ = float(1.0 - std::exp(-1.0 / ((2.0 + 18.0 * t) * 0.001 * sr_)));
-        rel_ = float(1.0 - std::exp(-1.0 / ((40.0 + 300.0 * t) * 0.001 * sr_)));
+        const double t = std::clamp(double(p.time), 0.0, 1.0);
+        static constexpr double bandAtt[3] = {1.6, 1.0, 0.6}, bandRel[3] = {1.6, 1.0, 0.6};
+        for (int b = 0; b < 3; ++b)
+        {
+            att_[size_t(b)] = float(1.0 - std::exp(-1.0 / ((1.0 + 14.0 * t) * bandAtt[b] * 0.001 * sr_)));
+            rel_[size_t(b)] = float(1.0 - std::exp(-1.0 / ((30.0 + 300.0 * t) * bandRel[b] * 0.001 * sr_)));
+        }
+        det_ = float(1.0 - std::exp(-1.0 / (0.004 * sr_))); // detector de nivel: 4 ms hacia arriba y abajo
         mix_.set(p.mix);
+        out_.set(float(std::pow(10.0, double(p.outDb) / 20.0)));
     }
+
     void reset() noexcept
     {
-        for (auto& c : xo_)
-            for (auto& s : c)
-                s.reset();
-        env_.fill(0.0f);
-        gain_.fill(1.0f);
+        for (auto& ch : xo_)
+            for (auto& f : ch)
+                f.reset();
+        lev_.fill(0.0f);
+        gdb_.fill(0.0f);
+        outInDb.fill(-90.0f);
+        outGainDb.fill(0.0f);
     }
+
+    // Se leen desde la interfaz para los medidores (lecturas sin bloqueo; basta con que sean aproximadas)
+    std::array<float, 3> outInDb{{-90.0f, -90.0f, -90.0f}}, outGainDb{};
+
     void process(float* l, float* r, int n) noexcept
     {
         float* io[2] = {l, r};
         mix_.begin(n);
+        out_.begin(n);
         const float depth = std::clamp(p_.depth, 0.0f, 1.0f);
+        const float down = std::clamp(p_.down, 0.0f, 1.0f), up = std::clamp(p_.up, 0.0f, 1.0f);
+        // Umbrales (dB, 0 dB = nivel nominal del rack). Más bajos hacia agudos, que tienen menos energía
+        static constexpr float tDown[3] = {-14.0f, -18.0f, -26.0f};
+        const float rDown = 1.0f - 1.0f / (1.0f + 9.0f * down); // 0..0.9 de la pendiente
+        const float rUp = 1.0f - 1.0f / (1.0f + 9.0f * up);
+        const float maxUp = 6.0f + 24.0f * up;
+        constexpr float knee = 8.0f, upGap = 24.0f;
+
         for (int i = 0; i < n; ++i)
         {
-            float band[2][3];
+            float band[2][3], dry[2];
             for (int ch = 0; ch < 2; ++ch)
             {
+                auto& st = xo_[size_t(ch)];
                 const float x = io[ch][i];
-                const float lo = xo_[size_t(ch)][0].lp(x), lm = xo_[size_t(ch)][1].lp(x);
-                band[ch][0] = lo;
-                band[ch][1] = lm - lo;
-                band[ch][2] = x - lm;
+                float lo1, lo2, hi1, hi2, d;
+                st[0].both(x, lo1, d);
+                st[1].both(lo1, lo2, d); // graves: LP LR4 a 88 Hz
+                st[2].both(x, d, hi1);
+                st[3].both(hi1, d, hi2); // resto: HP LR4 a 88 Hz
+                float m1, m2, g1, g2;
+                st[4].both(hi2, m1, d);
+                st[5].both(m1, m2, d);   // medios: LP LR4 a 1 kHz
+                st[6].both(hi2, d, g1);
+                st[7].both(g1, d, g2);   // agudos: HP LR4 a 1 kHz
+                float c1, c2, e1, e2;
+                st[8].both(lo2, c1, d);
+                st[9].both(c1, c2, d);
+                st[10].both(lo2, d, e1);
+                st[11].both(e1, d, e2);  // graves con el desfase del cruce de 1 kHz
+                band[ch][0] = c2 + e2;
+                band[ch][1] = m2;
+                band[ch][2] = g2;
+                dry[ch] = band[ch][0] + band[ch][1] + band[ch][2];
             }
-            if ((counter_++ & 3) == 0)
-                for (int b = 0; b < 3; ++b)
-                {
-                    const float db = 20.0f * std::log10(env_[size_t(b)] + 1.0e-5f);
-                    float g = 0.0f;
-                    if (db > -14.0f)
-                        g = -(db + 14.0f) * 0.75f;
-                    else if (db < -38.0f)
-                        g = std::min((-38.0f - db) * 0.6f, 24.0f);
-                    gain_[size_t(b)] = std::pow(10.0f, (g * depth + 4.0f * depth) * 0.05f);
-                }
-            const float m = mix_.next();
+
+            const float m = mix_.next(), og = out_.next();
             for (int b = 0; b < 3; ++b)
             {
+                // Nivel de la banda (enlazado en estéreo) y su valor en dB
                 const float a = std::max(std::abs(band[0][b]), std::abs(band[1][b]));
-                float& e = env_[size_t(b)];
-                e += (a > e ? att_ : rel_) * (a - e);
+                float& lv = lev_[size_t(b)];
+                lv += det_ * (a - lv);
+                const float L = 20.0f * std::log10(lv + 1.0e-6f);
+
+                // Ordenador de ganancia: bajar por encima de tDown, subir por debajo de tDown - upGap
+                const float td = tDown[b], tu = td - upGap;
+                float g = 0.0f;
+                const float over = L - td;
+                if (over > knee * 0.5f)
+                    g -= over * rDown;
+                else if (over > -knee * 0.5f)
+                {
+                    const float t = over + knee * 0.5f;
+                    g -= rDown * t * t / (2.0f * knee);
+                }
+                const float under = tu - L;
+                if (under > knee * 0.5f)
+                    g += under * rUp;
+                else if (under > -knee * 0.5f)
+                {
+                    const float t = under + knee * 0.5f;
+                    g += rUp * t * t / (2.0f * knee);
+                }
+                g = std::min(g, maxUp) * depth;
+
+                // Suavizado en dB: ataque cuando la ganancia baja, release cuando sube
+                float& cur = gdb_[size_t(b)];
+                cur += (g < cur ? att_[size_t(b)] : rel_[size_t(b)]) * (g - cur);
+                const float lin = std::exp(cur * 0.11512925f);
+                gain_[size_t(b)] = lin;
+                outInDb[size_t(b)] = L;
+                outGainDb[size_t(b)] = cur;
             }
+
             for (int ch = 0; ch < 2; ++ch)
             {
                 float y = 0.0f;
                 for (int b = 0; b < 3; ++b)
                     y += band[ch][b] * gain_[size_t(b)];
-                io[ch][i] = io[ch][i] * (1.0f - m) + y * m;
+                io[ch][i] = (dry[ch] * (1.0f - m) + y * m) * og;
             }
         }
         mix_.end();
+        out_.end();
     }
 
 private:
     double sr_ = 48000.0;
     FxParams::Ott p_;
-    float att_ = 0.01f, rel_ = 0.001f;
-    int counter_ = 0;
-    fxdetail::Slew mix_;
-    std::array<std::array<fxdetail::LpSvf, 2>, 2> xo_{};
-    std::array<float, 3> env_{}, gain_{{1.0f, 1.0f, 1.0f}};
+    float det_ = 0.005f;
+    std::array<float, 3> att_{{0.01f, 0.01f, 0.01f}}, rel_{{0.001f, 0.001f, 0.001f}};
+    fxdetail::Slew mix_, out_;
+    std::array<std::array<fxdetail::LpSvf, 12>, 2> xo_{};
+    std::array<float, 3> lev_{}, gdb_{}, gain_{{1.0f, 1.0f, 1.0f}};
 };
 
 // ------------------------------------------------------------------ 3 EQ
@@ -780,6 +861,7 @@ public:
     }
 
     void setTempo(double bpm) noexcept { bpm_ = bpm > 20.0 ? bpm : 140.0; }
+    const Ott& ott() const noexcept { return ott_; }
 
     void setParams(const FxParams& p) noexcept
     {

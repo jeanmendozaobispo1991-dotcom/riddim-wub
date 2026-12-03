@@ -80,7 +80,22 @@ public:
 
     // Valores en vivo para dibujar (LFO, ENV...). Se leen desde la interfaz
     float liveSource(int src) const noexcept { return live_[size_t(src)].load(std::memory_order_relaxed); }
+    // Últimas n muestras de la salida (mono) para el osciloscopio y el analizador
+    static constexpr int kTap = 4096;
+    void copyTap(float* dst, int n) const noexcept
+    {
+        int pos = tapPos_.load(std::memory_order_acquire);
+        for (int i = 0; i < n; ++i)
+            dst[i] = tap_[size_t((pos - n + i + 4 * kTap) % kTap)].load(std::memory_order_relaxed);
+    }
+    double sampleRate() const noexcept { return sampleRate_; }
     float cpuLoad() const noexcept { return cpu_.load(std::memory_order_relaxed); }
+    // Nota de prueba desde la interfaz (para oír el sonido sin teclado MIDI)
+    void previewNote(bool on) noexcept { previewReq_.store(on ? 1 : 2); }
+
+    // Medidores del OTT: nivel de entrada y ganancia aplicada (dB) de cada banda
+    float ottLevelDb(int b) const noexcept { return ottMeter_[size_t(b)].load(std::memory_order_relaxed); }
+    float ottGainDb(int b) const noexcept { return ottMeter_[size_t(3 + b)].load(std::memory_order_relaxed); }
     double hostBpm() const noexcept { return hostBpm_.load(std::memory_order_relaxed); }
     float liveLfoPhase(int lfo) const noexcept { return livePhase_[size_t(lfo)].load(std::memory_order_relaxed); }
 
@@ -139,6 +154,10 @@ private:
     std::array<std::atomic<float>, rdw::kNumModSources> live_;
     std::array<std::atomic<float>, 3> livePhase_;
 
+    std::array<std::atomic<float>, 6> ottMeter_;
+    std::array<std::atomic<float>, kTap> tap_;
+    std::atomic<int> tapPos_{0};
+    std::atomic<int> previewReq_{0};
     std::atomic<float> cpu_{0.0f};
     std::atomic<double> hostBpm_{140.0};
 

@@ -372,29 +372,30 @@ public:
         g.drawRoundedRectangle(b.reduced(0.5f), 10.0f, 1.0f);
 
         const int active = juce::roundToInt(pos_->load() * float(kLines - 1));
-        const float w = b.getWidth() * 0.62f, step = (b.getHeight() - 70.0f) / float(kLines - 1);
+        const float w = b.getWidth() * 0.62f, H = b.getHeight();
+        const float amp = std::min(26.0f, H * 0.17f), top = amp + 8.0f, bottom = amp * 0.5f + 8.0f;
         const float shift = (b.getWidth() - w) * 0.5f / float(kLines - 1) * 1.6f;
 
         // De atrás hacia adelante: la línea activa queda al frente con relleno degradado
         for (int i = kLines - 1; i >= 0; --i)
         {
-            const float x0 = 20.0f + shift * float(kLines - 1 - i), base = 52.0f + step * float(kLines - 1 - i) * 0.9f + 20.0f;
+            const float x0 = 20.0f + shift * float(kLines - 1 - i), base = top + (H - top - bottom) * float(kLines - 1 - i) / float(kLines - 1);
             juce::Path p;
             const auto& line = lines_[size_t(i)];
             for (size_t k = 0; k < line.size(); ++k)
             {
                 const float x = x0 + w * float(k) / float(line.size() - 1);
-                const float y = base - line[k] * 26.0f;
+                const float y = base - line[k] * amp;
                 k == 0 ? p.startNewSubPath(x, y) : p.lineTo(x, y);
             }
             if (i == active)
             {
                 juce::Path fill(p);
-                fill.lineTo(x0 + w, base + 14.0f);
-                fill.lineTo(x0, base + 14.0f);
+                fill.lineTo(x0 + w, base + amp * 0.5f);
+                fill.lineTo(x0, base + amp * 0.5f);
                 fill.closeSubPath();
-                g.setGradientFill(juce::ColourGradient(colour_.withAlpha(0.30f), 0.0f, base - 26.0f,
-                                                       colour_.withAlpha(0.0f), 0.0f, base + 14.0f, false));
+                g.setGradientFill(juce::ColourGradient(colour_.withAlpha(0.30f), 0.0f, base - amp,
+                                                       colour_.withAlpha(0.0f), 0.0f, base + amp * 0.5f, false));
                 g.fillPath(fill);
                 g.setColour(colour_);
                 g.strokePath(p, juce::PathStrokeType(2.2f));
@@ -623,13 +624,13 @@ public:
         nextT.setBounds(row.removeFromRight(28));
         table.setBounds(row.reduced(4, 0));
         a.removeFromTop(6);
-        view.setBounds(a.removeFromTop(268));
-        a.removeFromTop(6);
-        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel}, a.removeFromTop(78));
-        spreadRow({&kVoices, &kDetune, &kBlend}, a.removeFromTop(78));
-        spreadRow({&fOct, &fSemi, &fFine}, a.removeFromTop(26), 24);
-        a.removeFromTop(4);
-        spreadRow({&fPhase, &fRand}, a.removeFromTop(26), 24);
+        auto fields = a.removeFromBottom(24);
+        a.removeFromBottom(4);
+        auto knobs = a.removeFromBottom(78);
+        a.removeFromBottom(4);
+        view.setBounds(a);
+        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend}, knobs);
+        spreadRow({&fOct, &fSemi, &fFine, &fPhase, &fRand}, fields, 24);
     }
 
 private:
@@ -685,54 +686,6 @@ private:
 };
 
 // ---------------------------------------------------------------- Pantalla OSC
-class OscPage : public juce::Component
-{
-public:
-    explicit OscPage(APVTS& apvts)
-        : oscA(apvts, "oscA", "OSC A", col::teal), oscB(apvts, "oscB", "OSC B", col::pink),
-          sub("SUB + RUIDO", col::cyan), subView(ShapeView::SubSine, col::cyan),
-          noiseView(ShapeView::Noise, col::grey), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
-          kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey)
-    {
-        addAndMakeVisible(oscA);
-        addAndMakeVisible(oscB);
-        addAndMakeVisible(sub);
-        sub.addAndMakeVisible(subView);
-        sub.addAndMakeVisible(noiseView);
-        kSubLevel.attach(apvts, "sub_level", pct);
-        kSubOct.attach(apvts, "sub_oct", [](double v) { return juce::String("-") + juce::String(juce::roundToInt(v)) + " oct"; });
-        kSubOct.slider().setDoubleClickReturnValue(true, 1.0);
-        kNoiseLevel.attach(apvts, "noise_level", pct);
-        kNoiseTone.attach(apvts, "noise_tone", pct);
-        for (auto* k : {&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone})
-            sub.addAndMakeVisible(*k);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds();
-        oscA.setBounds(r.removeFromLeft(417));
-        r.removeFromLeft(12);
-        oscB.setBounds(r.removeFromLeft(417));
-        r.removeFromLeft(12);
-        sub.setBounds(r);
-
-        auto s = sub.inner();
-        subView.setBounds(s.removeFromTop(110));
-        s.removeFromTop(8);
-        spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(78));
-        s.removeFromTop(16);
-        noiseView.setBounds(s.removeFromTop(110));
-        s.removeFromTop(8);
-        spreadRow({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(78));
-    }
-
-private:
-    OscPanel oscA, oscB;
-    Panel sub;
-    ShapeView subView, noiseView;
-    Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
-};
 
 // ---------------------------------------------------------------- Pantallas aún sin función
 class PlaceholderPage : public juce::Component

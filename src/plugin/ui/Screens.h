@@ -1,5 +1,5 @@
 #pragma once
-// Pantallas completas: MEZCLA (mezclador y filtros), MOD, GLOBAL y el panel inferior.
+// Pantallas completas: OSC (con filtros), MEZCLA (mezclador y monitor), MOD, GLOBAL y el panel inferior.
 #include "FilterUi.h"
 #include "FxUi.h"
 
@@ -60,34 +60,27 @@ class MixPage : public juce::Component
 {
 public:
     explicit MixPage(RiddimWubProcessor& p)
-        : mixer("MEZCLA", col::teal), a(p.apvts, "OSC A", col::teal, "oscA_level", "mix_pan_a", "mix_mute_a"),
+        : mixer(U("MEZCLA (antes de los filtros)"), col::teal), a(p.apvts, "OSC A", col::teal, "oscA_level", "mix_pan_a", "mix_mute_a"),
           b(p.apvts, "OSC B", col::pink, "oscB_level", "mix_pan_b", "mix_mute_b"),
           s(p.apvts, "SUB", col::cyan, "sub_level", "mix_pan_sub", "mix_mute_sub"),
           n(p.apvts, "RUIDO", col::grey, "noise_level", "mix_pan_noise", "mix_mute_noise"),
-          parallel(p.apvts, "flt_parallel", "PARALELO"), subDirect(p.apvts, "sub_direct", "SUB DIRECTO"),
-          f1(p, "flt1", "FILTRO 1", col::teal), f2(p, "flt2", "FILTRO 2", col::pink)
+          monitor(U("MONITOR DE SALIDA"), col::pink), view(p)
     {
         addAndMakeVisible(mixer);
         for (auto* c : {&a, &b, &s, &n})
             mixer.addAndMakeVisible(*c);
-        mixer.addAndMakeVisible(parallel);
-        mixer.addAndMakeVisible(subDirect);
-        addAndMakeVisible(f1);
-        addAndMakeVisible(f2);
+        addAndMakeVisible(monitor);
+        monitor.addAndMakeVisible(view);
     }
 
     void resized() override
     {
         auto r = getLocalBounds();
-        mixer.setBounds(r.removeFromTop(236));
+        mixer.setBounds(r.removeFromTop(250));
         r.removeFromTop(12);
-        const int w = (r.getWidth() - 12) / 2;
-        f1.setBounds(r.removeFromLeft(w));
-        r.removeFromLeft(12);
-        f2.setBounds(r);
+        monitor.setBounds(r);
+        view.setBounds(monitor.inner());
 
-        parallel.setBounds(mixer.getWidth() - 270, 8, 118, 22);
-        subDirect.setBounds(mixer.getWidth() - 144, 8, 130, 22);
         auto in = mixer.inner();
         const int cw = (in.getWidth() - 3 * 12) / 4;
         for (auto* c : {&a, &b, &s, &n})
@@ -100,8 +93,76 @@ public:
 private:
     Panel mixer;
     MixStrip a, b, s, n;
-    ToggleBtn parallel, subDirect;
+    Panel monitor;
+    MonitorView view;
+};
+
+// ---------------------------------------------------------------- Pantalla OSC (osciladores + filtros)
+class OscPage : public juce::Component
+{
+public:
+    explicit OscPage(RiddimWubProcessor& p)
+        : oscA(p.apvts, "oscA", "OSC A", col::teal), oscB(p.apvts, "oscB", "OSC B", col::pink),
+          sub("SUB + RUIDO", col::cyan), subView(ShapeView::SubSine, col::cyan),
+          noiseView(ShapeView::Noise, col::grey), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
+          kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey),
+          f1(p, "flt1", "FILTRO 1", col::teal), f2(p, "flt2", "FILTRO 2", col::pink),
+          subDirect(p.apvts, "sub_direct", "SUB DIRECTO"), parallel(p.apvts, "flt_parallel", "PARALELO")
+    {
+        auto& apvts = p.apvts;
+        addAndMakeVisible(oscA);
+        addAndMakeVisible(oscB);
+        addAndMakeVisible(sub);
+        sub.addAndMakeVisible(subView);
+        sub.addAndMakeVisible(noiseView);
+        kSubLevel.attach(apvts, "sub_level", pct);
+        kSubOct.attach(apvts, "sub_oct", [](double v) { return juce::String("-") + juce::String(juce::roundToInt(v)) + " oct"; });
+        kSubOct.slider().setDoubleClickReturnValue(true, 1.0);
+        kNoiseLevel.attach(apvts, "noise_level", pct);
+        kNoiseTone.attach(apvts, "noise_tone", pct);
+        for (auto* k : {&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone})
+            sub.addAndMakeVisible(*k);
+        addAndMakeVisible(f1);
+        addAndMakeVisible(f2);
+        f1.addAndMakeVisible(subDirect);
+        f2.addAndMakeVisible(parallel);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto top = r.removeFromTop(340);
+        oscA.setBounds(top.removeFromLeft(417));
+        top.removeFromLeft(12);
+        oscB.setBounds(top.removeFromLeft(417));
+        top.removeFromLeft(12);
+        sub.setBounds(top);
+
+        auto s = sub.inner();
+        subView.setBounds(s.removeFromTop(56));
+        s.removeFromTop(2);
+        spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(78));
+        s.removeFromTop(14);
+        noiseView.setBounds(s.removeFromTop(56));
+        s.removeFromTop(2);
+        spreadRow({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(70));
+
+        r.removeFromTop(12);
+        const int w = (r.getWidth() - 12) / 2;
+        f1.setBounds(r.removeFromLeft(w));
+        r.removeFromLeft(12);
+        f2.setBounds(r);
+        subDirect.setBounds(f1.getWidth() - 180, 8, 118, 22);
+        parallel.setBounds(f2.getWidth() - 180, 8, 118, 22);
+    }
+
+private:
+    OscPanel oscA, oscB;
+    Panel sub;
+    ShapeView subView, noiseView;
+    Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
     FilterPanel f1, f2;
+    ToggleBtn subDirect, parallel;
 };
 
 // ---------------------------------------------------------------- Pantalla MOD

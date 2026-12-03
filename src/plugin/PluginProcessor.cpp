@@ -82,6 +82,10 @@ RiddimWubProcessor::RiddimWubProcessor()
     for (auto& l : shapes_)
         for (auto& v : l)
             v.store(0.0f);
+    for (auto& a : ottMeter_)
+        a.store(0.0f);
+    for (auto& a : tap_)
+        a.store(0.0f);
     for (auto& a : live_)
         a.store(0.0f);
     for (auto& a : livePhase_)
@@ -184,7 +188,7 @@ rdw::FxParams RiddimWubProcessor::toFx(const float* v) const noexcept
     const auto B = [&](int i) { return v[i] > 0.5f; };
     rdw::FxParams f;
     f.dist = {B(pid::fx_dist_on), I(pid::fx_dist_mode), v[pid::fx_dist_drive], v[pid::fx_dist_mix]};
-    f.ott = {B(pid::fx_ott_on), v[pid::fx_ott_depth], v[pid::fx_ott_time], v[pid::fx_ott_mix]};
+    f.ott = {B(pid::fx_ott_on), v[pid::fx_ott_depth], v[pid::fx_ott_time], v[pid::fx_ott_mix], v[pid::fx_ott_up], v[pid::fx_ott_down], v[pid::fx_ott_out]};
     f.eq = {B(pid::fx_eq_on), v[pid::fx_eq_low], v[pid::fx_eq_mid], v[pid::fx_eq_midfreq], v[pid::fx_eq_high]};
     f.flt = {B(pid::fx_flt_on), I(pid::fx_flt_type), v[pid::fx_flt_cutoff], v[pid::fx_flt_res], v[pid::fx_flt_mix]};
     f.shift = {B(pid::fx_shift_on), v[pid::fx_shift_hz], v[pid::fx_shift_mix]};
@@ -256,6 +260,11 @@ void RiddimWubProcessor::step(const float* base, double bpm, int n, float* left,
     engine_.setParams(toParams(v));
     fx_.setParams(toFx(v));
     engine_.renderStereo(left, right, n);
+    for (size_t b = 0; b < 3; ++b)
+    {
+        ottMeter_[b].store(fx_.ott().outInDb[b], std::memory_order_relaxed);
+        ottMeter_[3 + b].store(fx_.ott().outGainDb[b], std::memory_order_relaxed);
+    }
 }
 
 void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -293,8 +302,15 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         }
     };
 
+    juce::MidiBuffer merged;
+    if (const int req = previewReq_.exchange(0); req == 1)
+        merged.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 0);
+    else if (req == 2)
+        merged.addEvent(juce::MidiMessage::noteOff(1, 36), 0);
+    merged.addEvents(midi, 0, numSamples, 0);
+
     int pos = 0;
-    for (const auto meta : midi)
+    for (const auto meta : merged)
     {
         const auto msg = meta.getMessage();
         const int t = juce::jlimit(pos, numSamples, meta.samplePosition);
@@ -342,6 +358,16 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
         juce::FloatVectorOperations::copy(buffer.getWritePointer(ch), left, numSamples);
+
+    {
+        int w = tapPos_.load(std::memory_order_relaxed);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            tap_[size_t(w)].store(right ? 0.5f * (left[i] + right[i]) : left[i], std::memory_order_relaxed);
+            w = (w + 1) % kTap;
+        }
+        tapPos_.store(w, std::memory_order_release);
+    }
 
     if (numSamples > 0)
     {
@@ -622,7 +648,9 @@ void RiddimWubProcessor::resetToDefaults()
 
 juce::StringArray RiddimWubProcessor::factoryPresetNames() const
 {
-    return {"Init", "Riddim Wobble", "Growl Formant", "Sub Pressure", "Screech Lead", "Metal Chop", "Fold Wub"};
+    return {"Init", "Riddim Wobble", "Growl Formant", "Sub Pressure", "Screech Lead", "Metal Chop", "Fold Wub",
+            "Riddim Bounce", "Dist Reese", "Yoi Yoi Vocal", "Talking Bass", "Screamo Growl", "Laser Zap", "Hybrid Lead",
+            "Deep Sub Wobble", "Phaser Wub", "Tear Out", "Octave Growl", "Pluck Stab", "Wide Chorus Bass", "Neuro Sweep", "Sub Drop"};
 }
 
 void RiddimWubProcessor::loadFactoryPreset(int index)
@@ -734,7 +762,7 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         fillShapePreset(0, 4);
         setMod("flt1_cutoff", 0, 0.7f);
         break;
-    default: // wub con fold
+    case 6: // wub con fold
         setP("oscA_table", 6);
         setP("oscA_pos", 0.2f);
         setP("oscA_voices", 3);
@@ -750,6 +778,338 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         fillShapePreset(0, 1);
         setMod("flt1_cutoff", 0, 0.5f);
         setMod("fx_dist_drive", 0, 0.25f);
+        break;
+    case 7: // riddim de rebote: cuadrada, LFO cuadrado a negras
+        setP("oscA_table", 1);
+        setP("oscA_pos", 0.7f);
+        setP("oscA_voices", 3);
+        setP("oscA_detune", 0.15f);
+        setP("sub_level", 0.8f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 380.0f);
+        setP("flt1_res", 0.55f);
+        setP("flt1_drive", 0.25f);
+        setP("lfo1_div", 2);
+        setP("lfo1_smooth", 0.12f);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 2);
+        setP("fx_dist_drive", 0.4f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.35f);
+        fillShapePreset(0, 4);
+        setMod("flt1_cutoff", 0, 0.75f);
+        break;
+    case 8: // reese oscura y lenta
+        setP("oscA_pos", 0.2f);
+        setP("oscA_voices", 5);
+        setP("oscA_detune", 0.45f);
+        setP("oscB_level", 0.7f);
+        setP("oscB_pos", 0.2f);
+        setP("oscB_voices", 5);
+        setP("oscB_detune", 0.5f);
+        setP("oscB_fine", 12.0f);
+        setP("sub_level", 0.6f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 700.0f);
+        setP("flt1_res", 0.3f);
+        setP("lfo1_div", 1);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_drive", 0.3f);
+        setP("fx_chorus_on", 1);
+        setP("fx_chorus_mix", 0.3f);
+        fillShapePreset(0, 1);
+        setMod("flt1_cutoff", 0, 0.4f);
+        break;
+    case 9: // yoi yoi: vocales que se abren y cierran
+        setP("oscA_table", 2);
+        setP("oscA_pos", 0.5f);
+        setP("oscA_voices", 3);
+        setP("sub_level", 0.5f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 0);
+        setP("flt1_cutoff", 900.0f);
+        setP("flt1_res", 0.65f);
+        setP("lfo1_div", 3);
+        setP("sub_direct", 1);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 1);
+        setP("fx_dist_drive", 0.4f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.5f);
+        fillShapePreset(0, 1);
+        setMod("flt1_vowel", 0, 0.9f);
+        break;
+    case 10: // bajo que habla: la vocal sube con una sierra
+        setP("oscA_table", 2);
+        setP("oscA_pos", 0.3f);
+        setP("oscA_voices", 4);
+        setP("oscA_detune", 0.2f);
+        setP("oscB_level", 0.4f);
+        setP("oscB_oct", -1);
+        setP("flt1_on", 1);
+        setP("flt1_type", 0);
+        setP("flt1_cutoff", 1200.0f);
+        setP("flt1_res", 0.55f);
+        setP("lfo1_div", 2);
+        setP("sub_direct", 1);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 0);
+        setP("fx_dist_drive", 0.35f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.6f);
+        fillShapePreset(0, 3);
+        setMod("flt1_vowel", 0, 0.8f);
+        setMod("oscA_pos", 3, 0.3f);
+        break;
+    case 11: // grito: cresta aguda barrida por la envolvente
+        setP("oscA_table", 5);
+        setP("oscA_pos", 0.2f);
+        setP("oscA_voices", 5);
+        setP("oscA_detune", 0.35f);
+        setP("sub_level", 0.5f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 4);
+        setP("flt1_cutoff", 300.0f);
+        setP("flt1_res", 0.45f);
+        setP("flt1_mix", 0.6f);
+        setP("menv_decay_ms", 260.0f);
+        setP("menv_sustain", 0.2f);
+        setP("lfo1_div", 3);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 2);
+        setP("fx_dist_drive", 0.5f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.7f);
+        setP("fx_ott_up", 0.8f);
+        fillShapePreset(0, 1);
+        setMod("oscA_pos", 3, 0.7f);
+        setMod("flt1_cutoff", 0, 0.5f);
+        break;
+    case 12: // zap de láser: sync que cae con la envolvente
+        setP("oscA_table", 7);
+        setP("oscA_pos", 0.9f);
+        setP("oscA_voices", 1);
+        setP("oscA_warp2", 0.55f);
+        setP("sub_level", 0.0f);
+        setP("amp_decay_ms", 260.0f);
+        setP("amp_sustain", 0.0f);
+        setP("menv_decay_ms", 220.0f);
+        setP("menv_sustain", 0.0f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 2);
+        setP("flt1_cutoff", 200.0f);
+        setP("fx_delay_on", 1);
+        setP("fx_delay_div", 2);
+        setP("fx_delay_fb", 0.45f);
+        setP("fx_delay_mix", 0.3f);
+        setP("fx_delay_ping", 1);
+        setP("fx_reverb_on", 1);
+        setP("fx_reverb_mix", 0.2f);
+        setMod("oscA_warp2", 3, 0.45f);
+        break;
+    case 13: // lead híbrido ancho
+        setP("oscA_table", 4);
+        setP("oscA_pos", 0.35f);
+        setP("oscA_voices", 7);
+        setP("oscA_detune", 0.4f);
+        setP("oscB_level", 0.5f);
+        setP("oscB_table", 0);
+        setP("oscB_pos", 0.5f);
+        setP("oscB_oct", 1);
+        setP("sub_level", 0.4f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 3500.0f);
+        setP("flt1_res", 0.25f);
+        setP("amp_attack_ms", 4.0f);
+        setP("amp_release_ms", 260.0f);
+        setP("fx_chorus_on", 1);
+        setP("fx_chorus_mix", 0.4f);
+        setP("fx_delay_on", 1);
+        setP("fx_delay_mix", 0.2f);
+        setP("fx_reverb_on", 1);
+        setP("fx_reverb_size", 0.6f);
+        setP("fx_reverb_mix", 0.22f);
+        setP("lfo1_div", 4);
+        fillShapePreset(0, 0);
+        setMod("oscA_pos", 0, 0.3f);
+        break;
+    case 14: // sub profundo con wobble lento
+        setP("oscA_level", 0.35f);
+        setP("oscA_voices", 1);
+        setP("oscA_pos", 0.05f);
+        setP("sub_level", 1.0f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 220.0f);
+        setP("flt1_res", 0.2f);
+        setP("sub_direct", 1);
+        setP("lfo1_div", 2);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 1);
+        setP("fx_dist_drive", 0.2f);
+        setP("fx_eq_on", 1);
+        setP("fx_eq_low", 2.5f);
+        fillShapePreset(0, 0);
+        setMod("flt1_cutoff", 0, 0.5f);
+        break;
+    case 15: // wub con phaser
+        setP("oscA_pos", 0.4f);
+        setP("oscA_voices", 3);
+        setP("oscA_detune", 0.3f);
+        setP("sub_level", 0.6f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 650.0f);
+        setP("flt1_res", 0.45f);
+        setP("lfo1_div", 3);
+        setP("fx_phaser_on", 1);
+        setP("fx_phaser_depth", 0.8f);
+        setP("fx_phaser_fb", 0.5f);
+        setP("fx_phaser_mix", 0.5f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.4f);
+        fillShapePreset(0, 1);
+        setMod("flt1_cutoff", 0, 0.6f);
+        break;
+    case 16: // desgarro metálico con LFO aleatorio
+        setP("oscA_table", 3);
+        setP("oscA_pos", 0.5f);
+        setP("oscA_voices", 3);
+        setP("oscA_detune", 0.3f);
+        setP("sub_level", 0.4f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 3);
+        setP("flt1_cutoff", 900.0f);
+        setP("flt1_res", 0.55f);
+        setP("lfo1_div", 4);
+        setP("lfo2_div", 2);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 2);
+        setP("fx_dist_drive", 0.6f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.65f);
+        fillShapePreset(0, 5);
+        fillShapePreset(1, 4);
+        setMod("flt1_cutoff", 0, 0.5f);
+        setMod("oscA_pos", 1, 0.35f);
+        break;
+    case 17: // dos filtros en paralelo: LP grave + BP agudo
+        setP("oscA_pos", 0.3f);
+        setP("oscA_voices", 3);
+        setP("oscB_table", 2);
+        setP("oscB_level", 0.5f);
+        setP("oscB_pos", 0.4f);
+        setP("oscB_oct", -1);
+        setP("flt_parallel", 1);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 450.0f);
+        setP("flt1_res", 0.5f);
+        setP("flt2_on", 1);
+        setP("flt2_type", 3);
+        setP("flt2_cutoff", 1800.0f);
+        setP("flt2_res", 0.5f);
+        setP("lfo1_div", 3);
+        setP("lfo2_div", 2);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_drive", 0.35f);
+        fillShapePreset(0, 1);
+        fillShapePreset(1, 3);
+        setMod("flt1_cutoff", 0, 0.6f);
+        setMod("flt2_cutoff", 1, 0.5f);
+        break;
+    case 18: // stab corto
+        setP("oscA_pos", 0.6f);
+        setP("oscA_voices", 5);
+        setP("oscA_detune", 0.3f);
+        setP("sub_level", 0.4f);
+        setP("amp_decay_ms", 180.0f);
+        setP("amp_sustain", 0.0f);
+        setP("amp_release_ms", 120.0f);
+        setP("menv_decay_ms", 200.0f);
+        setP("menv_sustain", 0.0f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 300.0f);
+        setP("flt1_res", 0.4f);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_drive", 0.3f);
+        setP("fx_reverb_on", 1);
+        setP("fx_reverb_mix", 0.25f);
+        setMod("flt1_cutoff", 3, 0.75f);
+        break;
+    case 19: // bajo ancho con chorus y flanger
+        setP("oscA_voices", 7);
+        setP("oscA_detune", 0.5f);
+        setP("oscA_pos", 0.35f);
+        setP("oscB_level", 0.5f);
+        setP("oscB_voices", 5);
+        setP("oscB_detune", 0.4f);
+        setP("sub_level", 0.7f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 900.0f);
+        setP("flt1_res", 0.25f);
+        setP("lfo1_div", 1);
+        setP("fx_chorus_on", 1);
+        setP("fx_chorus_mix", 0.45f);
+        setP("fx_flanger_on", 1);
+        setP("fx_flanger_mix", 0.3f);
+        setP("fx_eq_on", 1);
+        setP("fx_eq_low", 2.0f);
+        fillShapePreset(0, 1);
+        setMod("flt1_cutoff", 0, 0.35f);
+        break;
+    case 20: // neuro: dos LFO distintos y filtros en serie
+        setP("oscA_pos", 0.25f);
+        setP("oscA_voices", 3);
+        setP("oscA_detune", 0.35f);
+        setP("oscB_table", 3);
+        setP("oscB_level", 0.4f);
+        setP("oscB_pos", 0.6f);
+        setP("sub_level", 0.5f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 600.0f);
+        setP("flt1_res", 0.5f);
+        setP("flt2_on", 1);
+        setP("flt2_type", 4);
+        setP("flt2_cutoff", 260.0f);
+        setP("flt2_res", 0.45f);
+        setP("flt2_mix", 0.5f);
+        setP("lfo1_div", 3);
+        setP("lfo2_div", 5);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_mode", 0);
+        setP("fx_dist_drive", 0.45f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.75f);
+        setP("fx_ott_up", 0.8f);
+        fillShapePreset(0, 1);
+        fillShapePreset(1, 0);
+        setMod("flt1_cutoff", 0, 0.6f);
+        setMod("oscB_pos", 1, 0.4f);
+        setMod("flt2_cutoff", 1, 0.35f);
+        break;
+    default: // caída de sub con glide
+        setP("oscA_level", 0.3f);
+        setP("oscA_voices", 1);
+        setP("oscA_pos", 0.1f);
+        setP("sub_level", 1.0f);
+        setP("glide_ms", 140.0f);
+        setP("legato", 1);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 260.0f);
+        setP("flt1_res", 0.2f);
+        setP("sub_direct", 1);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_drive", 0.15f);
+        setP("fx_eq_on", 1);
+        setP("fx_eq_low", 2.0f);
         break;
     }
     apvts.state.setProperty("rdw_preset", names[index], nullptr);

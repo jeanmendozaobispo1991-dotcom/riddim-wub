@@ -10,20 +10,38 @@ namespace rdw::ui
 class FilterView : public juce::Component
 {
 public:
-    FilterView(APVTS& apvts, const juce::String& prefix, juce::Colour colour) : colour_(colour)
+    FilterView(APVTS& apvts, const juce::String& prefix, juce::Colour colour)
+        : FilterView(apvts, prefix + "_type", prefix + "_cutoff", prefix + "_res", prefix + "_vowel", prefix + "_mix", colour, prefix + "_on")
     {
-        const auto bind = [&](const char* name, float& target, std::unique_ptr<juce::ParameterAttachment>& att) {
-            att = std::make_unique<juce::ParameterAttachment>(*apvts.getParameter(prefix + "_" + name), [this, &target](float v) {
+    }
+
+    // Con ids explícitos: también sirve para el filtro de la cadena de efectos (sin vocal)
+    FilterView(APVTS& apvts, const juce::String& typeId, const juce::String& cutId, const juce::String& resId,
+               const juce::String& vowelId, const juce::String& mixId, juce::Colour colour, const juce::String& onId = {})
+        : colour_(colour)
+    {
+        if (onId.isNotEmpty())
+        {
+            aOn_ = std::make_unique<juce::ParameterAttachment>(*apvts.getParameter(onId), [this](float v) {
+                on_ = v > 0.5f;
+                repaint();
+            });
+            aOn_->sendInitialUpdate();
+        }
+        const auto bind = [&](const juce::String& id, float& target, std::unique_ptr<juce::ParameterAttachment>& att) {
+            if (id.isEmpty())
+                return;
+            att = std::make_unique<juce::ParameterAttachment>(*apvts.getParameter(id), [this, &target](float v) {
                 target = v;
                 repaint();
             });
             att->sendInitialUpdate();
         };
-        bind("type", type_, aType_);
-        bind("cutoff", cutoff_, aCut_);
-        bind("res", res_, aRes_);
-        bind("vowel", vowel_, aVowel_);
-        bind("mix", mix_, aMix_);
+        bind(typeId, type_, aType_);
+        bind(cutId, cutoff_, aCut_);
+        bind(resId, res_, aRes_);
+        bind(vowelId, vowel_, aVowel_);
+        bind(mixId, mix_, aMix_);
     }
 
     void paint(juce::Graphics& g) override
@@ -34,6 +52,12 @@ public:
         g.setColour(col::line);
         for (float f : {100.0f, 1000.0f, 10000.0f})
             g.drawVerticalLine(juce::roundToInt(xOf(f)), 4.0f, b.getHeight() - 4.0f);
+        g.setColour(col::dim);
+        g.setFont(boldFont(9.0f));
+        for (float f : {100.0f, 1000.0f, 10000.0f})
+            g.drawText(f >= 1000.0f ? juce::String(int(f / 1000.0f)) + " kHz" : juce::String(int(f)) + " Hz",
+                       juce::Rectangle<int>(juce::roundToInt(xOf(f)) + 3, getHeight() - 14, 44, 12), juce::Justification::centredLeft);
+        g.setColour(col::line);
         for (float d : {-24.0f, -12.0f, 0.0f, 12.0f})
             g.drawHorizontalLine(juce::roundToInt(yOf(d)), 4.0f, b.getWidth() - 4.0f);
 
@@ -49,10 +73,17 @@ public:
         fill.lineTo(b.getWidth(), b.getHeight());
         fill.lineTo(0.0f, b.getHeight());
         fill.closeSubPath();
-        g.setColour(colour_.withAlpha(0.16f));
+        const auto lineCol = on_ ? colour_ : col::dim.withAlpha(0.6f);
+        g.setColour(lineCol.withAlpha(on_ ? 0.16f : 0.08f));
         g.fillPath(fill);
-        g.setColour(colour_);
+        g.setColour(lineCol);
         g.strokePath(p, juce::PathStrokeType(2.0f));
+        if (!on_)
+        {
+            g.setColour(col::dim);
+            g.setFont(boldFont(10.0f, 0.06f));
+            g.drawText(U("FILTRO APAGADO · pulsa ON"), getLocalBounds().withTrimmedBottom(getHeight() / 2).reduced(10, 6), juce::Justification::centredTop);
+        }
 
         // Punto de corte y resonancia
         const auto h = handle();
@@ -126,6 +157,8 @@ private:
     }
 
     juce::Colour colour_;
+    bool on_ = true;
+    std::unique_ptr<juce::ParameterAttachment> aOn_;
     float type_ = 1, cutoff_ = 20000, res_ = 0.2f, vowel_ = 0, mix_ = 1;
     std::unique_ptr<juce::ParameterAttachment> aType_, aCut_, aRes_, aVowel_, aMix_;
 };

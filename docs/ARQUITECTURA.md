@@ -139,8 +139,15 @@ Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fa
 
 - **Filtros**: 2 filtros (formante A-E-I-O-U, LP, HP, BP, peine), serie o paralelo, sub directo opcional.
 - **Modulación**: 3 LFO con forma dibujable (64 puntos, sync BPM/Hz), ENV, Velocity, Mod wheel, 2 Macros. Máximo 2 fuentes por perilla; el Rate de un LFO solo lo mueven los Macros. Arrastrar y soltar sobre la perilla; clic derecho para cantidad/quitar.
-- **Efectos (10)**: Distorsión, OTT, EQ, Filtro, Shifter, Chorus, Flanger, Phaser, Delay, Reverb; orden reordenable.
+- **Efectos (10)**: cada tarjeta tiene su gráfico (curva de distorsión, bandas del OTT en vivo, respuesta de EQ y filtro, repeticiones del delay...). OTT: 3 bandas LR4 (88 Hz y 1 kHz), compresión hacia arriba y abajo con rodilla suave y ganancia suavizada en dB; controles Amount, Up, Down, Time, Mezcla y Salida.
 - **Presets**: 7 de fábrica + usuario en `RiddimWub/Presets/*.rdwpreset`.
 - **Sin sobremuestreo**: se usa ADAA (tanh, fold, clip). Limitación conocida: Warp Bend/Sync deja algo de aliasing en notas muy agudas (~-29 dB).
 - 8 tablas de ondas por oscilador (Growl, Saw→Square, Vocal, Metal, PWM, Screech, Fold, Sine→Saw), 16 cuadros con crossfade y mipmaps por cuadro (como Serum). Selector con menú y flechas; cambio de tabla con fundido de 5 ms. Sin importar tablas propias todavía. Pan solo en el mezclador.
 - IDs de parámetros estables (versión 1); no renombrar.
+
+## Ronda de mejoras (diciembre)
+
+- Los filtros están en la pestaña OSC, con curva de respuesta y punto arrastrable; MEZCLA tiene el mezclador y un monitor (osciloscopio + espectro).
+- LFO visible: punto en vivo sobre la forma, valor en %, lista de destinos, traza de los últimos 4 s y vista previa animada cuando no hay nota.
+- Botón ▶ NOTA para probar el sonido sin teclado MIDI.
+- 22 presets de fábrica.

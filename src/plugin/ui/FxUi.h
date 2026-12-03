@@ -1,6 +1,8 @@
 #pragma once
 // Rack de efectos: 10 tarjetas con ON, perillas y flechas para cambiar el orden de la cadena.
+#include "FilterUi.h"
 #include "ModUi.h"
+#include "Viz.h"
 
 namespace rdw::ui
 {
@@ -15,9 +17,12 @@ class FxCard : public Panel
 {
 public:
     FxCard(RiddimWubProcessor& p, juce::String title, juce::Colour c, const juce::String& onId, const std::vector<KnobSpec>& specs,
-           const juce::String& extraToggleId = {}, const juce::String& extraText = {})
+           std::unique_ptr<juce::Component> graph, const juce::String& extraToggleId = {}, const juce::String& extraText = {})
         : Panel(std::move(title), c), on_(p.apvts, onId, "ON"), left_(juce::String::fromUTF8("◀")), right_(juce::String::fromUTF8("▶"))
     {
+        graph_ = std::move(graph);
+        if (graph_)
+            addAndMakeVisible(*graph_);
         addAndMakeVisible(on_);
         addAndMakeVisible(left_);
         addAndMakeVisible(right_);
@@ -50,15 +55,20 @@ public:
         left_.setBounds(getWidth() - 48, 8, 18, 22);
         on_.setBounds(getWidth() - 86, 8, 36, 22);
         auto r = inner();
-        const int cw = r.getWidth() / 2;
+        if (graph_)
+        {
+            graph_->setBounds(r.removeFromTop(124));
+            r.removeFromTop(6);
+        }
+        const int cols = 3, cw = r.getWidth() / cols, rowH = 70;
         int i = 0;
         for (auto* k : knobs_)
         {
-            k->setBounds(r.getX() + (i % 2) * cw, r.getY() + (i / 2) * 78, cw, 78);
+            k->setBounds(r.getX() + (i % cols) * cw, r.getY() + (i / cols) * rowH, cw, rowH);
             ++i;
         }
         if (extra_)
-            extra_->setBounds(r.getX() + (i % 2) * cw + 6, r.getY() + (i / 2) * 78 + 22, cw - 12, 26);
+            extra_->setBounds(r.getX() + (i % cols) * cw + 2, r.getY() + (i / cols) * rowH + 22, cw * 2 - 4, 26);
     }
 
 private:
@@ -66,6 +76,7 @@ private:
     juce::TextButton left_, right_;
     juce::OwnedArray<Knob> knobs_;
     std::unique_ptr<ToggleBtn> extra_;
+    std::unique_ptr<juce::Component> graph_;
 };
 
 class FxPage : public juce::Component, private juce::ChangeListener
@@ -80,16 +91,28 @@ public:
         const auto db = [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; };
         const auto fmtHz = [](double v) { return (v > 0 ? "+" : "") + juce::String(juce::roundToInt(v)) + " Hz"; };
 
-        add(p, U("DISTORSIÓN"), col::orange, "fx_dist_on", {{"Modo", "fx_dist_mode", names({"Fold", "Soft", "Hard"})}, {"Drive", "fx_dist_drive", pct}, {"Mezcla", "fx_dist_mix", pct}});
-        add(p, "OTT", col::violet, "fx_ott_on", {{"Depth", "fx_ott_depth", pct}, {"Time", "fx_ott_time", pct}, {"Mezcla", "fx_ott_mix", pct}});
-        add(p, "EQ", col::cyan, "fx_eq_on", {{"Graves", "fx_eq_low", db}, {"Medios", "fx_eq_mid", db}, {"Freq", "fx_eq_midfreq", hz}, {"Agudos", "fx_eq_high", db}});
-        add(p, "FILTRO", col::teal, "fx_flt_on", {{"Tipo", "fx_flt_type", names({"FORM", "LP", "HP", "BP", "COMB"})}, {"Corte", "fx_flt_cutoff", hz}, {"Res", "fx_flt_res", pct}, {"Mezcla", "fx_flt_mix", pct}});
-        add(p, "SHIFT", col::pink, "fx_shift_on", {{"Shift", "fx_shift_hz", fmtHz}, {"Mezcla", "fx_shift_mix", pct}});
-        add(p, "CHORUS", col::cyan, "fx_chorus_on", {{"Rate", "fx_chorus_rate", pct}, {"Depth", "fx_chorus_depth", pct}, {"Mezcla", "fx_chorus_mix", pct}});
-        add(p, "FLANGER", col::yellow, "fx_flanger_on", {{"Rate", "fx_flanger_rate", pct}, {"Depth", "fx_flanger_depth", pct}, {"Feedback", "fx_flanger_fb", pct}, {"Mezcla", "fx_flanger_mix", pct}});
-        add(p, "PHASER", col::violet, "fx_phaser_on", {{"Rate", "fx_phaser_rate", pct}, {"Depth", "fx_phaser_depth", pct}, {"Feedback", "fx_phaser_fb", pct}, {"Mezcla", "fx_phaser_mix", pct}});
-        add(p, "DELAY", col::grey, "fx_delay_on", {{"Tiempo", "fx_delay_div", names({"1/16", "1/8", "1/8.", "1/4", "1/4.", "1/2", "1/1"})}, {"Feedback", "fx_delay_fb", pct}, {"Mezcla", "fx_delay_mix", pct}}, "fx_delay_ping", "PING-PONG");
-        add(p, "REVERB", col::teal, "fx_reverb_on", {{U("Tamaño"), "fx_reverb_size", pct}, {"Damp", "fx_reverb_damp", pct}, {"Mezcla", "fx_reverb_mix", pct}});
+        auto& ap = p.apvts;
+        add(p, U("DISTORSIÓN"), col::orange, "fx_dist_on", {{"Modo", "fx_dist_mode", names({"Fold", "Soft", "Hard"})}, {"Drive", "fx_dist_drive", pct}, {"Mezcla", "fx_dist_mix", pct}},
+            std::make_unique<DistGraph>(ap, col::orange));
+        add(p, "OTT", col::violet, "fx_ott_on",
+            {{"Amount", "fx_ott_depth", pct}, {"Up", "fx_ott_up", pct}, {"Down", "fx_ott_down", pct}, {"Time", "fx_ott_time", pct}, {"Mezcla", "fx_ott_mix", pct}, {"Salida", "fx_ott_out", db}},
+            std::make_unique<OttGraph>(p, col::violet));
+        add(p, "EQ", col::cyan, "fx_eq_on", {{"Graves", "fx_eq_low", db}, {"Medios", "fx_eq_mid", db}, {"Freq", "fx_eq_midfreq", hz}, {"Agudos", "fx_eq_high", db}},
+            std::make_unique<EqGraph>(ap, col::cyan));
+        add(p, "FILTRO", col::teal, "fx_flt_on", {{"Tipo", "fx_flt_type", names({"FORM", "LP", "HP", "BP", "COMB"})}, {"Corte", "fx_flt_cutoff", hz}, {"Res", "fx_flt_res", pct}, {"Mezcla", "fx_flt_mix", pct}},
+            std::make_unique<FilterView>(ap, "fx_flt_type", "fx_flt_cutoff", "fx_flt_res", juce::String(), "fx_flt_mix", col::teal));
+        add(p, "SHIFT", col::pink, "fx_shift_on", {{"Shift", "fx_shift_hz", fmtHz}, {"Mezcla", "fx_shift_mix", pct}},
+            std::make_unique<ShiftGraph>(ap, col::pink));
+        add(p, "CHORUS", col::cyan, "fx_chorus_on", {{"Rate", "fx_chorus_rate", pct}, {"Depth", "fx_chorus_depth", pct}, {"Mezcla", "fx_chorus_mix", pct}},
+            std::make_unique<ModFxGraph>(ap, col::cyan, ModFxGraph::Chorus, "fx_chorus"));
+        add(p, "FLANGER", col::yellow, "fx_flanger_on", {{"Rate", "fx_flanger_rate", pct}, {"Depth", "fx_flanger_depth", pct}, {"Feedback", "fx_flanger_fb", pct}, {"Mezcla", "fx_flanger_mix", pct}},
+            std::make_unique<ModFxGraph>(ap, col::yellow, ModFxGraph::Flanger, "fx_flanger"));
+        add(p, "PHASER", col::violet, "fx_phaser_on", {{"Rate", "fx_phaser_rate", pct}, {"Depth", "fx_phaser_depth", pct}, {"Feedback", "fx_phaser_fb", pct}, {"Mezcla", "fx_phaser_mix", pct}},
+            std::make_unique<ModFxGraph>(ap, col::violet, ModFxGraph::Phaser, "fx_phaser"));
+        add(p, "DELAY", col::grey, "fx_delay_on", {{"Tiempo", "fx_delay_div", names({"1/16", "1/8", "1/8.", "1/4", "1/4.", "1/2", "1/1"})}, {"Feedback", "fx_delay_fb", pct}, {"Mezcla", "fx_delay_mix", pct}},
+            std::make_unique<DelayGraph>(ap, col::grey), "fx_delay_ping", "PING-PONG");
+        add(p, "REVERB", col::teal, "fx_reverb_on", {{U("Tamaño"), "fx_reverb_size", pct}, {"Damp", "fx_reverb_damp", pct}, {"Mezcla", "fx_reverb_mix", pct}},
+            std::make_unique<ReverbGraph>(ap, col::teal));
 
         for (int i = 0; i < 10; ++i)
         {
@@ -111,9 +134,9 @@ public:
 
 private:
     void add(RiddimWubProcessor& p, juce::String title, juce::Colour c, const juce::String& onId, std::vector<KnobSpec> specs,
-             const juce::String& extraId = {}, const juce::String& extraText = {})
+             std::unique_ptr<juce::Component> graph, const juce::String& extraId = {}, const juce::String& extraText = {})
     {
-        auto card = std::make_unique<FxCard>(p, std::move(title), c, onId, specs, extraId, extraText);
+        auto card = std::make_unique<FxCard>(p, std::move(title), c, onId, specs, std::move(graph), extraId, extraText);
         addAndMakeVisible(*card);
         cards_.push_back(std::move(card));
     }

@@ -17,7 +17,7 @@ void RiddimWubEditor::Content::paint(juce::Graphics& g)
 }
 
 RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
-    : AudioProcessorEditor(&p), proc(p), oscPage(p.apvts), mixPage(p), fxPage(p), modPage(p), globalPage(p), dock(p)
+    : AudioProcessorEditor(&p), proc(p), oscPage(p), mixPage(p), fxPage(p), modPage(p), globalPage(p), dock(p)
 {
     setLookAndFeel(&laf);
     addAndMakeVisible(content);
@@ -50,6 +50,18 @@ RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
     master.setSliderStyle(juce::Slider::LinearHorizontal);
     master.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
     content.addAndMakeVisible(master);
+
+    testNote.setButtonText(U("▶ NOTA"));
+    testNote.setTooltip(U("Mantén pulsado para tocar un Do grave (C2) sin teclado MIDI"));
+    testNote.onStateChange = [this] {
+        const bool down = testNote.isDown();
+        if (down != testNoteHeld)
+        {
+            testNoteHeld = down;
+            proc.previewNote(down);
+        }
+    };
+    content.addAndMakeVisible(testNote);
     masterAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts, "master", master);
 
     pages[0] = &oscPage;
@@ -67,9 +79,9 @@ RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
     proc.addChangeListener(this);
 
     setResizable(true, true);
-    setResizeLimits(560, 430, 2240, 1720);
+    setResizeLimits(560, 470, 2240, 1880);
     getConstrainer()->setFixedAspectRatio(double(kW) / double(kH));
-    setSize(896, 688);
+    setSize(896, 752);
 }
 
 RiddimWubEditor::~RiddimWubEditor()
@@ -180,9 +192,10 @@ void RiddimWubEditor::resized()
         x += 86;
     }
     masterLabel.setBounds(876, 16, 56, 44);
-    master.setBounds(936, 16, 168, 44);
+    master.setBounds(936, 16, 96, 44);
+    testNote.setBounds(1040, 16, 64, 44);
 
     for (auto* pg : pages)
-        pg->setBounds(16, 72, kW - 32, pg == &modPage ? 772 : 570); // MOD ocupa también el sitio del panel inferior
-    dock.setBounds(16, 654, kW - 32, 190);
+        pg->setBounds(16, 72, kW - 32, pg == &modPage ? 852 : 650); // MOD ocupa también el sitio del panel inferior
+    dock.setBounds(16, 734, kW - 32, 190);
 }
