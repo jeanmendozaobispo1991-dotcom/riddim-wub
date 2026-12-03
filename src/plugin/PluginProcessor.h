@@ -97,6 +97,7 @@ public:
     float ottLevelDb(int b) const noexcept { return ottMeter_[size_t(b)].load(std::memory_order_relaxed); }
     float ottGainDb(int b) const noexcept { return ottMeter_[size_t(3 + b)].load(std::memory_order_relaxed); }
     double hostBpm() const noexcept { return hostBpm_.load(std::memory_order_relaxed); }
+    bool noteActive() const noexcept { return noteActive_.load(std::memory_order_relaxed); }
     float liveLfoPhase(int lfo) const noexcept { return livePhase_[size_t(lfo)].load(std::memory_order_relaxed); }
 
     // ---- Formas de los LFO
@@ -153,6 +154,7 @@ private:
     std::array<std::atomic<int>, 10> order_;
     std::array<std::atomic<float>, rdw::kNumModSources> live_;
     std::array<std::atomic<float>, 3> livePhase_;
+    std::atomic<bool> noteActive_{false};
 
     std::array<std::atomic<float>, 6> ottMeter_;
     std::array<std::atomic<float>, kTap> tap_;

@@ -821,6 +821,45 @@ static void testFx()
     }
 }
 
+static void testStereoUnison()
+{
+    std::printf("Unison estéreo\n");
+    const auto run = [](float spread, double& corr, double& monoLossDb) {
+        rdw::Params p;
+        p.voices = 7;
+        p.detune = 0.5f;
+        p.spreadA = spread;
+        p.subLevel = 0.0f;
+        rdw::MonoSynth s;
+        s.prepare(48000.0);
+        s.setParams(p);
+        s.noteOn(45, 1.0f);
+        std::vector<float> w(4096), wr(4096);
+        s.renderStereo(w.data(), wr.data(), 4096);
+        const int n = 48000;
+        std::vector<float> l(static_cast<size_t>(n), 0.0f), r(static_cast<size_t>(n), 0.0f);
+        s.renderStereo(l.data(), r.data(), n);
+        double ll = 0, rr = 0, lr = 0, mm = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            ll += double(l[size_t(i)]) * double(l[size_t(i)]);
+            rr += double(r[size_t(i)]) * double(r[size_t(i)]);
+            lr += double(l[size_t(i)]) * double(r[size_t(i)]);
+            const double m = 0.5 * double(l[size_t(i)] + r[size_t(i)]);
+            mm += m * m;
+        }
+        corr = lr / std::sqrt(ll * rr + 1e-12);
+        monoLossDb = 10.0 * std::log10(mm / (0.5 * (ll + rr)) + 1e-12);
+    };
+    double c0, m0, c1, m1;
+    run(0.0f, c0, m0);
+    run(0.9f, c1, m1);
+    std::printf("  spread 0: correlación %.3f; spread 0.9: correlación %.3f, mono %.2f dB\n", c0, c1, m1);
+    CHECK(c0 > 0.999, "sin spread el unison es mono");
+    CHECK(c1 < 0.97, "con spread las voces se abren en estéreo");
+    CHECK(m1 > -3.0, "al sumar a mono no se pierde más de 3 dB");
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -877,6 +916,48 @@ static void testOtt()
         std::printf("  %5.0f Hz: fuerte %+.1f dB, quedo %+.1f dB\n", f, loud, quiet);
         CHECK(loud < -3.0, "baja lo fuerte");
         CHECK(quiet > 6.0, "sube lo quedo");
+    }
+
+    // 2b) Un bajo sostenido no bombea: la ganancia casi no oscila dentro del ciclo (55 Hz, ajustes por defecto)
+    {
+        rdw::Ott o;
+        o.prepare(sr);
+        rdw::FxParams::Ott p;
+        p.on = true;
+        o.set(p);
+        auto l = tone(55.0, 0.5f, 96000), r = l;
+        float lo = 1e9f, hi = -1e9f;
+        for (int blk = 0; blk < 96000 / 64; ++blk)
+        {
+            o.process(l.data() + blk * 64, r.data() + blk * 64, 64);
+            if (blk > 96000 / 64 / 2)
+            {
+                lo = std::min(lo, o.outGainDb[0]);
+                hi = std::max(hi, o.outGainDb[0]);
+            }
+        }
+        std::printf("  rizado de ganancia en 55 Hz: %.2f dB\n", double(hi - lo));
+        CHECK(hi - lo < 1.0f, "el bajo sostenido no bombea (<1 dB de rizado)");
+    }
+    // 2c) Silencio y ruido muy bajo (-90 dB) no se inflan
+    {
+        rdw::Ott o;
+        o.prepare(sr);
+        rdw::FxParams::Ott p;
+        p.on = true;
+        p.up = 1.0f;
+        p.depth = 1.0f;
+        o.set(p);
+        std::vector<float> l(48000, 0.0f), r;
+        for (size_t i = 0; i < l.size(); ++i)
+            l[i] = 3.0e-5f * float((i * 2654435761u >> 8 & 0xffff) / 32768.0 - 1.0);
+        r = l;
+        o.process(l.data(), r.data(), int(l.size()));
+        double pk = 0;
+        for (float v : l)
+            pk = std::max(pk, double(std::abs(v)));
+        std::printf("  ruido -90 dB de entrada -> pico %.1f dB\n", 20.0 * std::log10(pk + 1e-12));
+        CHECK(pk < 0.01, "el ruido de fondo no se infla por encima de -40 dB");
     }
 
     // 3) Sin saltos bruscos: ruido muy variable y todo al máximo no produce valores raros
@@ -961,6 +1042,7 @@ int main()
     testLfo();
     testFx();
     testOtt();
+    testStereoUnison();
     testWarp();
     if (g_failures == 0)
         std::printf("\nTodas las pruebas pasaron.\n");

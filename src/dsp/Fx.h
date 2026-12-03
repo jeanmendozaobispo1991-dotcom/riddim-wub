@@ -14,7 +14,7 @@ namespace rdw {
 struct FxParams
 {
     struct Dist { bool on = false; int mode = 1; float drive = 0.3f, mix = 1.0f; } dist;           // 0 Fold 1 Soft 2 Hard
-    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f, up = 0.6f, down = 0.6f, outDb = 0.0f; } ott;
+    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f, up = 0.6f, down = 0.6f, outDb = 0.0f, thresh = 0.5f, attackMs = 3.0f, releaseMs = 90.0f; bool multi = true; } ott;
     struct Eq { bool on = false; float low = 0.0f, mid = 0.0f, midFreq = 1000.0f, high = 0.0f; } eq; // dB
     struct Flt { bool on = false; int type = kLowpass; float cutoff = 8000.0f, res = 0.2f, mix = 1.0f; } flt;
     struct Shift { bool on = false; float hz = 0.0f, mix = 1.0f; } shift;
@@ -221,20 +221,19 @@ private:
 };
 
 // ------------------------------------------------------------------ 2 OTT (compresión multibanda arriba y abajo)
-// Tres bandas con cruces Linkwitz-Riley de 4.º orden (88 Hz y 1 kHz, como el OTT de Xfer). En cada banda:
-//  - por encima del umbral alto se comprime hacia abajo (rodilla suave),
-//  - por debajo del umbral bajo se comprime hacia arriba (sube lo quedo, con tope),
-// y la ganancia se suaviza en dB, con ataque y release que dependen de Time y de la banda.
+// Modelo tomado de OTT de Xfer / Ableton y del compresor de Serum:
+//  - 3 bandas con cruces Linkwitz-Riley de 4.º orden en 88.3 Hz y 2.5 kHz (o 1 banda con Multibanda apagado),
+//  - nivel RMS por banda (enlazado en estéreo), ganancia calculada en dB con rodilla suave,
+//  - compresión hacia abajo por encima del umbral (razón muy alta) y hacia arriba por debajo (hasta 4:1),
+//  - ataque / release en dB (Time los escala de 0.1x a 2x), ganancia de salida por banda y Mezcla (Depth = seco/mojado).
 class Ott
 {
 public:
-    static constexpr double kLowX = 88.0, kHighX = 1000.0;
+    static constexpr double kLowX = 88.3, kHighX = 2500.0;
 
     void prepare(double sr) noexcept
     {
         sr_ = sr;
-        // 12 filtros por canal: cruce de 88 Hz (LP y HP de 4.º orden), cruce de 1 kHz sobre lo que queda,
-        // y otro cruce de 1 kHz solo para dar a los graves el mismo desfase
         static constexpr double fq[12] = {kLowX, kLowX, kLowX, kLowX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX, kHighX};
         for (auto& ch : xo_)
             for (int k = 0; k < 12; ++k)
@@ -249,13 +248,17 @@ public:
     {
         p_ = p;
         const double t = std::clamp(double(p.time), 0.0, 1.0);
-        static constexpr double bandAtt[3] = {1.6, 1.0, 0.6}, bandRel[3] = {1.6, 1.0, 0.6};
+        const double scale = t < 0.5 ? 0.1 + 1.8 * t : 1.0 + 2.0 * (t - 0.5); // 0.1x .. 1x .. 2x
+        static constexpr double bandFac[3] = {1.6, 1.0, 0.6};                    // graves más lentos, agudos más rápidos
         for (int b = 0; b < 3; ++b)
         {
-            att_[size_t(b)] = float(1.0 - std::exp(-1.0 / ((1.0 + 14.0 * t) * bandAtt[b] * 0.001 * sr_)));
-            rel_[size_t(b)] = float(1.0 - std::exp(-1.0 / ((30.0 + 300.0 * t) * bandRel[b] * 0.001 * sr_)));
+            const double a = std::clamp(double(p.attackMs), 0.1, 100.0) * scale * bandFac[b];
+            const double r = std::clamp(double(p.releaseMs), 5.0, 1000.0) * scale * bandFac[b];
+            att_[size_t(b)] = float(1.0 - std::exp(-1.0 / (std::max(a, 0.05) * 0.001 * sr_)));
+            rel_[size_t(b)] = float(1.0 - std::exp(-1.0 / (std::max(r, 1.0) * 0.001 * sr_)));
         }
-        det_ = float(1.0 - std::exp(-1.0 / (0.004 * sr_))); // detector de nivel: 4 ms hacia arriba y abajo
+        detUp_ = float(1.0 - std::exp(-1.0 / (0.003 * sr_)));  // potencia: sube en 3 ms
+        detDn_ = float(1.0 - std::exp(-1.0 / (0.030 * sr_)));  // y baja en 30 ms (RMS corto)
         mix_.set(p.mix);
         out_.set(float(std::pow(10.0, double(p.outDb) / 20.0)));
     }
@@ -265,14 +268,56 @@ public:
         for (auto& ch : xo_)
             for (auto& f : ch)
                 f.reset();
-        lev_.fill(0.0f);
+        pw_.fill(0.0f);
         gdb_.fill(0.0f);
         outInDb.fill(-90.0f);
         outGainDb.fill(0.0f);
     }
 
+    // Curva estática de una banda (dB de entrada -> dB de ganancia). La usa también la gráfica de la interfaz
+    // thresh/down/up/depth en 0..1. band 0..2
+    static float gainCurveDb(float levelDb, int band, float thresh, float down, float up) noexcept
+    {
+        static constexpr float base[3] = {-16.0f, -20.0f, -26.0f}; // los agudos tienen menos energía: umbral más bajo
+        const float td = base[band] - 28.0f * (thresh - 0.5f);
+        const float tu = td - 14.0f;
+        const float sd = 1.0f - 1.0f / (1.0f + 65.0f * std::clamp(down, 0.0f, 1.0f)); // razón 1:1 .. 66:1
+        const float su = 0.75f * std::clamp(up, 0.0f, 1.0f);                           // razón 1:1 .. 4:1
+        constexpr float knee = 6.0f;
+        float g = 0.0f;
+        const float over = levelDb - td;
+        if (over > knee * 0.5f)
+            g -= over * sd;
+        else if (over > -knee * 0.5f)
+        {
+            const float x = over + knee * 0.5f;
+            g -= sd * x * x / (2.0f * knee);
+        }
+        const float under = tu - levelDb;
+        float gu = 0.0f;
+        if (under > knee * 0.5f)
+            gu = under * su;
+        else if (under > -knee * 0.5f)
+        {
+            const float x = under + knee * 0.5f;
+            gu = su * x * x / (2.0f * knee);
+        }
+        // Suelo de ruido: por debajo de -75 dB no se sube nada (evita inflar el silencio y el ruido de fondo)
+        const float gate = std::clamp((levelDb + 85.0f) / 15.0f, 0.0f, 1.0f);
+        g += std::min(gu, 30.0f) * gate * gate * (3.0f - 2.0f * gate);
+        return g;
+    }
+
+    // Ganancia de salida fija por banda (como los +10.3 / +5.7 / +10.3 dB del preset de Ableton, a escala), compensa lo comprimido
+    static float makeupDb(int band, float down, float depth) noexcept
+    {
+        static constexpr float m[3] = {5.0f, 3.0f, 5.0f};
+        return m[band] * std::clamp(down, 0.0f, 1.0f) * depth;
+    }
+
     // Se leen desde la interfaz para los medidores (lecturas sin bloqueo; basta con que sean aproximadas)
     std::array<float, 3> outInDb{{-90.0f, -90.0f, -90.0f}}, outGainDb{};
+    const FxParams::Ott& params() const noexcept { return p_; }
 
     void process(float* l, float* r, int n) noexcept
     {
@@ -280,13 +325,10 @@ public:
         mix_.begin(n);
         out_.begin(n);
         const float depth = std::clamp(p_.depth, 0.0f, 1.0f);
-        const float down = std::clamp(p_.down, 0.0f, 1.0f), up = std::clamp(p_.up, 0.0f, 1.0f);
-        // Umbrales (dB, 0 dB = nivel nominal del rack). Más bajos hacia agudos, que tienen menos energía
-        static constexpr float tDown[3] = {-14.0f, -18.0f, -26.0f};
-        const float rDown = 1.0f - 1.0f / (1.0f + 9.0f * down); // 0..0.9 de la pendiente
-        const float rUp = 1.0f - 1.0f / (1.0f + 9.0f * up);
-        const float maxUp = 6.0f + 24.0f * up;
-        constexpr float knee = 8.0f, upGap = 24.0f;
+        const int nb = p_.multi ? 3 : 1;
+        std::array<float, 3> mk{};
+        for (int b = 0; b < 3; ++b)
+            mk[size_t(b)] = std::pow(10.0f, makeupDb(b, p_.down, depth) / 20.0f);
 
         for (int i = 0; i < n; ++i)
         {
@@ -297,60 +339,46 @@ public:
                 const float x = io[ch][i];
                 float lo1, lo2, hi1, hi2, d;
                 st[0].both(x, lo1, d);
-                st[1].both(lo1, lo2, d); // graves: LP LR4 a 88 Hz
+                st[1].both(lo1, lo2, d);
                 st[2].both(x, d, hi1);
-                st[3].both(hi1, d, hi2); // resto: HP LR4 a 88 Hz
+                st[3].both(hi1, d, hi2);
                 float m1, m2, g1, g2;
                 st[4].both(hi2, m1, d);
-                st[5].both(m1, m2, d);   // medios: LP LR4 a 1 kHz
+                st[5].both(m1, m2, d);
                 st[6].both(hi2, d, g1);
-                st[7].both(g1, d, g2);   // agudos: HP LR4 a 1 kHz
+                st[7].both(g1, d, g2);
                 float c1, c2, e1, e2;
                 st[8].both(lo2, c1, d);
                 st[9].both(c1, c2, d);
                 st[10].both(lo2, d, e1);
-                st[11].both(e1, d, e2);  // graves con el desfase del cruce de 1 kHz
-                band[ch][0] = c2 + e2;
-                band[ch][1] = m2;
-                band[ch][2] = g2;
-                dry[ch] = band[ch][0] + band[ch][1] + band[ch][2];
+                st[11].both(e1, d, e2);
+                dry[ch] = c2 + e2 + m2 + g2;
+                if (nb == 3)
+                {
+                    band[ch][0] = c2 + e2;
+                    band[ch][1] = m2;
+                    band[ch][2] = g2;
+                }
+                else
+                {
+                    band[ch][0] = dry[ch];
+                    band[ch][1] = band[ch][2] = 0.0f;
+                }
             }
 
             const float m = mix_.next(), og = out_.next();
-            for (int b = 0; b < 3; ++b)
+            for (int b = 0; b < nb; ++b)
             {
-                // Nivel de la banda (enlazado en estéreo) y su valor en dB
-                const float a = std::max(std::abs(band[0][b]), std::abs(band[1][b]));
-                float& lv = lev_[size_t(b)];
-                lv += det_ * (a - lv);
-                const float L = 20.0f * std::log10(lv + 1.0e-6f);
+                // Nivel RMS enlazado: potencia media de ambos canales, rápida hacia arriba y algo más lenta hacia abajo
+                const float pin = 0.5f * (band[0][b] * band[0][b] + band[1][b] * band[1][b]);
+                float& pw = pw_[size_t(b)];
+                pw += (pin > pw ? detUp_ : detDn_) * (pin - pw);
+                const float L = 10.0f * std::log10(pw + 1.0e-12f) + 3.0f; // +3 dB: un seno de pico 1 queda en 0 dB
 
-                // Ordenador de ganancia: bajar por encima de tDown, subir por debajo de tDown - upGap
-                const float td = tDown[b], tu = td - upGap;
-                float g = 0.0f;
-                const float over = L - td;
-                if (over > knee * 0.5f)
-                    g -= over * rDown;
-                else if (over > -knee * 0.5f)
-                {
-                    const float t = over + knee * 0.5f;
-                    g -= rDown * t * t / (2.0f * knee);
-                }
-                const float under = tu - L;
-                if (under > knee * 0.5f)
-                    g += under * rUp;
-                else if (under > -knee * 0.5f)
-                {
-                    const float t = under + knee * 0.5f;
-                    g += rUp * t * t / (2.0f * knee);
-                }
-                g = std::min(g, maxUp) * depth;
-
-                // Suavizado en dB: ataque cuando la ganancia baja, release cuando sube
+                const float g = gainCurveDb(L, nb == 1 ? 1 : b, p_.thresh, p_.down, p_.up) * depth;
                 float& cur = gdb_[size_t(b)];
                 cur += (g < cur ? att_[size_t(b)] : rel_[size_t(b)]) * (g - cur);
-                const float lin = std::exp(cur * 0.11512925f);
-                gain_[size_t(b)] = lin;
+                gain_[size_t(b)] = std::exp(cur * 0.11512925f) * mk[size_t(nb == 1 ? 1 : b)];
                 outInDb[size_t(b)] = L;
                 outGainDb[size_t(b)] = cur;
             }
@@ -358,7 +386,7 @@ public:
             for (int ch = 0; ch < 2; ++ch)
             {
                 float y = 0.0f;
-                for (int b = 0; b < 3; ++b)
+                for (int b = 0; b < nb; ++b)
                     y += band[ch][b] * gain_[size_t(b)];
                 io[ch][i] = (dry[ch] * (1.0f - m) + y * m) * og;
             }
@@ -370,11 +398,10 @@ public:
 private:
     double sr_ = 48000.0;
     FxParams::Ott p_;
-    float det_ = 0.005f;
-    std::array<float, 3> att_{{0.01f, 0.01f, 0.01f}}, rel_{{0.001f, 0.001f, 0.001f}};
-    fxdetail::Slew mix_, out_;
     std::array<std::array<fxdetail::LpSvf, 12>, 2> xo_{};
-    std::array<float, 3> lev_{}, gdb_{}, gain_{{1.0f, 1.0f, 1.0f}};
+    std::array<float, 3> pw_{}, gdb_{}, gain_{{1.0f, 1.0f, 1.0f}}, att_{}, rel_{};
+    float detUp_ = 0.01f, detDn_ = 0.001f;
+    fxdetail::Slew mix_, out_;
 };
 
 // ------------------------------------------------------------------ 3 EQ

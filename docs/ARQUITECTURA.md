@@ -151,3 +151,9 @@ Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fa
 - LFO visible: punto en vivo sobre la forma, valor en %, lista de destinos, traza de los últimos 4 s y vista previa animada cuando no hay nota.
 - Botón ▶ NOTA para probar el sonido sin teclado MIDI.
 - 22 presets de fábrica.
+
+## Ronda de diciembre (2): OTT estilo Serum/Xfer, unison estéreo, limitador
+- LFO: el proceso (punto, medidor, traza) solo se muestra mientras suena una nota (`noteActive`); en reposo todo queda quieto.
+- OTT rehecho: cruces LR4 en 88.3 Hz y 2.5 kHz, detección RMS enlazada, rodilla suave de 6 dB, compresión hacia abajo (hasta 66:1) y hacia arriba (hasta 4:1) con suelo de ruido, ataque/release en dB por banda, ganancia de salida por banda. Controles como el compresor de Serum: Umbral, Ataque, Release, Ganancia, Multibanda (MB) y Mezcla, más Depth/Up/Down de OTT. Parámetros nuevos (al final de la tabla): `fx_ott_thresh`, `fx_ott_atk`, `fx_ott_rel`, `fx_ott_multi`.
+- Unison estéreo: cada voz tiene su posición (graves a la izquierda, agudos a la derecha) según `oscA_stereo` / `oscB_stereo`; el Sub queda en el centro.
+- Limitador de salida (techo 0.95, ataque inmediato, release 90 ms) y +4 dB de ganancia interna.

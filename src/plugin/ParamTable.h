@@ -143,4 +143,10 @@
     X(oscB_table, "Osc B Tabla", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false) \
     X(fx_ott_up, "OTT Up", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
     X(fx_ott_down, "OTT Down", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
-    X(fx_ott_out, "OTT Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.0f, "", true)
+    X(fx_ott_out, "OTT Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.0f, "", true) \
+    X(fx_ott_thresh, "OTT Umbral", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
+    X(fx_ott_atk, "OTT Ataque", 'F', 0.1f, 100.0f, 3.0f, 0.4f, 0.01f, " ms", false) \
+    X(fx_ott_rel, "OTT Release", 'F', 5.0f, 1000.0f, 90.0f, 0.4f, 0.1f, " ms", false) \
+    X(fx_ott_multi, "OTT Multibanda", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
+    X(oscA_stereo, "Osc A Estéreo", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
+    X(oscB_stereo, "Osc B Estéreo", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true)

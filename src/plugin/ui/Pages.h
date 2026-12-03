@@ -578,7 +578,7 @@ public:
     OscPanel(APVTS& apvts, const juce::String& prefix, const juce::String& title, juce::Colour colour)
         : Panel(title, colour), view(apvts, prefix + "_pos", prefix + "_table", colour), apvts_(apvts), tableId_(prefix + "_table"), table(""),
           kPos(U("Posición"), colour), kWarp1("Bend", colour), kWarp2("Sync", colour), kLevel("Nivel", colour),
-          kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), fOct("Oct"), fSemi("Semi"),
+          kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), kStereo(U("Estéreo"), colour), fOct("Oct"), fSemi("Semi"),
           fFine("Fino"), fPhase("Fase"), fRand("Rand")
     {
         addAndMakeVisible(view);
@@ -599,9 +599,10 @@ public:
         kVoices.slider().setDoubleClickReturnValue(true, prefix == "oscA" ? 3.0 : 1.0);
         kDetune.attach(apvts, prefix + "_detune", pct);
         kBlend.attach(apvts, prefix + "_blend", pct);
+        kStereo.attach(apvts, prefix + "_stereo", pct);
         kWarp1.attach(apvts, prefix + "_warp1", pct);
         kWarp2.attach(apvts, prefix + "_warp2", pct);
-        for (auto* k : {&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend})
+        for (auto* k : {&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend, &kStereo})
             addAndMakeVisible(*k);
 
         fOct.attach(apvts, prefix + "_oct", signedInt);
@@ -681,7 +682,7 @@ private:
     APVTS& apvts_;
     juce::String tableId_;
     juce::TextButton table, prevT, nextT;
-    Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend;
+    Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend, kStereo;
     Field fOct, fSemi, fFine, fPhase, fRand;
 };
 

@@ -182,21 +182,25 @@ public:
         g.strokePath(p, juce::PathStrokeType(2.0f));
 
         // Posición actual: línea, punto sobre la curva y nivel de salida real (tras Rise, Delay y Smooth)
-        const float ph = dispPhase_, live = dispValue_;
-        const float px = W * ph;
-        const float curve = proc_.getShape(lfo_, juce::jlimit(0, n - 1, int(ph * float(n))));
-        g.setColour(col::text.withAlpha(0.35f));
-        g.drawVerticalLine(juce::roundToInt(px), 2.0f, H - 2.0f);
-        const float oy = H * (0.5f - 0.46f * live);
-        g.setColour(col::text.withAlpha(0.5f));
-        g.drawHorizontalLine(juce::roundToInt(oy), px, W - 22.0f);
-        g.setColour(col::text);
-        g.fillEllipse(px - 4.0f, H * (0.5f - 0.46f * curve) - 4.0f, 8.0f, 8.0f);
-        g.setColour(colour_);
-        g.fillEllipse(px - 6.0f, oy - 6.0f, 12.0f, 12.0f);
-        g.setColour(col::bg0);
-        g.drawEllipse(px - 6.0f, oy - 6.0f, 12.0f, 12.0f, 2.0f);
+        const float ph = dispPhase_, live = active_ ? dispValue_ : 0.0f;
+        if (active_)
+        {
+            const float px = W * ph;
+            const float curve = proc_.getShape(lfo_, juce::jlimit(0, n - 1, int(ph * float(n))));
+            g.setColour(col::text.withAlpha(0.35f));
+            g.drawVerticalLine(juce::roundToInt(px), 2.0f, H - 2.0f);
+            const float oy = H * (0.5f - 0.46f * live);
+            g.setColour(col::text.withAlpha(0.5f));
+            g.drawHorizontalLine(juce::roundToInt(oy), px, W - 22.0f);
+            g.setColour(col::text);
+            g.fillEllipse(px - 4.0f, H * (0.5f - 0.46f * curve) - 4.0f, 8.0f, 8.0f);
+            g.setColour(colour_);
+            g.fillEllipse(px - 6.0f, oy - 6.0f, 12.0f, 12.0f);
+            g.setColour(col::bg0);
+            g.drawEllipse(px - 6.0f, oy - 6.0f, 12.0f, 12.0f, 2.0f);
 
+
+        }
         // Medidor vertical con el valor y su porcentaje
         const float mx = W - 16.0f;
         g.setColour(col::line);
@@ -206,7 +210,8 @@ public:
         g.fillRoundedRectangle(mx, std::min(y0, y1), 6.0f, std::max(2.0f, std::abs(y1 - y0)), 3.0f);
         g.setColour(col::text);
         g.setFont(boldFont(10.0f));
-        g.drawText((live >= 0 ? "+" : "") + juce::String(juce::roundToInt(live * 100.0f)) + "%", juce::Rectangle<int>(int(W) - 70, 6, 50, 14),
+        if (active_)
+            g.drawText((live >= 0 ? "+" : "") + juce::String(juce::roundToInt(live * 100.0f)) + "%", juce::Rectangle<int>(int(W) - 70, 6, 50, 14),
                    juce::Justification::centredRight);
 
         // A qué perillas está conectado, o un aviso si no lo está
@@ -223,12 +228,6 @@ public:
             g.drawText(U("→ ") + dest, juce::Rectangle<int>(8, 6, int(W) - 80, 14), juce::Justification::centredLeft);
         }
 
-        if (preview_)
-        {
-            g.setColour(col::yellow.withAlpha(0.9f));
-            g.setFont(boldFont(9.0f, 0.05f));
-            g.drawText(U("VISTA PREVIA · toca una nota"), juce::Rectangle<int>(8, int(H) - 18, int(W) - 40, 14), juce::Justification::centredLeft);
-        }
         g.setColour(col::line2);
         g.drawRoundedRectangle(b.reduced(0.5f), 10.0f, 1.0f);
 
@@ -280,40 +279,26 @@ private:
     {
         if (!isShowing())
             return;
-        // Con una nota sonando se muestra el LFO real. Sin nota el LFO está parado (como en cualquier sintetizador),
-        // así que se muestra una vista previa animada con su velocidad, para ver qué haría
+        // Solo se muestra el proceso del LFO mientras suena una nota; sin sonido todo queda quieto y vacío
         const float ph = proc_.liveLfoPhase(lfo_), live = proc_.liveSource(lfo_);
         idle_ = ph == lastPhase_ ? idle_ + 1 : 0;
         lastPhase_ = ph;
-        const juce::String k = "lfo" + juce::String(lfo_ + 1) + "_";
-        const auto P = [&](const char* n) { return proc_.apvts.getRawParameterValue(k + n)->load(); };
-        preview_ = idle_ >= 6 && juce::roundToInt(P("mode")) != rdw::kLfoOff;
-        if (preview_)
+        const bool nowActive = idle_ < 6 && proc_.noteActive();
+        if (nowActive)
         {
-            rdw::LfoParams lp;
-            lp.rateHz = P("rate");
-            lp.sync = P("sync") > 0.5f;
-            lp.div = juce::roundToInt(P("div"));
-            lp.dot = P("dot") > 0.5f;
-            lp.trip = P("trip") > 0.5f;
-            previewPhase_ += float(rdw::lfoHz(lp, proc_.hostBpm()) / 30.0);
-            previewPhase_ -= std::floor(previewPhase_);
-            const int n = RiddimWubProcessor::kShapePoints;
-            const float x = previewPhase_ * float(n);
-            const int i0 = juce::jlimit(0, n - 1, int(x));
-            const float f = x - float(i0);
-            dispPhase_ = previewPhase_;
-            dispValue_ = proc_.getShape(lfo_, i0) * (1.0f - f) + proc_.getShape(lfo_, (i0 + 1) % n) * f;
-        }
-        else
-        {
-            previewPhase_ = ph;
+            active_ = true;
             dispPhase_ = ph;
             dispValue_ = live;
+            hist_[size_t(head_)] = dispValue_;
+            head_ = (head_ + 1) % kHist;
+            repaint();
         }
-        hist_[size_t(head_)] = dispValue_;
-        head_ = (head_ + 1) % kHist;
-        repaint();
+        else if (active_)
+        {
+            active_ = false;
+            hist_.fill(0.0f);
+            repaint();
+        }
     }
 
     float shapeH() const { return scope_ ? float(getHeight()) - 52.0f : float(getHeight()); }
@@ -366,8 +351,8 @@ private:
     static constexpr int kHist = 120;
     std::array<float, kHist> hist_{};
     int head_ = 0, idle_ = 0;
-    float lastPhase_ = -1.0f, previewPhase_ = 0.0f, dispPhase_ = 0.0f, dispValue_ = 0.0f;
-    bool preview_ = false;
+    float lastPhase_ = -1.0f, dispPhase_ = 0.0f, dispValue_ = 0.0f;
+    bool active_ = false;
     int gx_ = 8, gy_ = 4, last_ = -1;
     bool snap_ = true, scope_ = false;
 };

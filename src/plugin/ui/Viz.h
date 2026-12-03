@@ -118,7 +118,7 @@ public:
     {
         paintFrame(g);
         const auto area = getLocalBounds().toFloat().reduced(8.0f, 16.0f).withTrimmedBottom(14.0f);
-        const char* names[3] = {"88 Hz", "88-1k", "1k+"};
+        const char* names[3] = {"88 Hz", "88-2.5k", "2.5k+"};
         const float colW = area.getWidth() / 3.0f;
         const float midY = area.getCentreY();
         for (int b = 0; b < 3; ++b)

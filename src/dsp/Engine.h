@@ -35,6 +35,7 @@ struct Params
     int voices = 3;         // 1..7
     float detune = 0.22f;   // 0..1 (hasta 60 cents)
     float blend = 0.7f;     // 0..1 volumen de las voces laterales
+    float spreadA = 0.6f, spreadB = 0.6f; // 0..1 apertura estéreo de las voces del unison
     float warpA1 = 0.0f, warpA2 = 0.0f; // 0..1 Bend y Sync
     OscTune tuneA;
 
@@ -145,7 +146,7 @@ class UnisonOsc
 public:
     static constexpr int kMaxVoices = 7;
 
-    void setConfig(int voices, float detune01, float blend01) noexcept
+    void setConfig(int voices, float detune01, float blend01, float spread01 = 0.0f) noexcept
     {
         const int n = std::clamp(voices, 1, kMaxVoices);
         const double maxCents = 60.0 * double(std::clamp(detune01, 0.0f, 1.0f));
@@ -155,6 +156,10 @@ public:
         {
             const double o = (n == 1) ? 0.0 : (2.0 * double(i) / double(n - 1) - 1.0);
             ratio_[size_t(i)] = std::exp2(o * maxCents / 1200.0);
+            // Reparto estéreo: las voces afinadas hacia abajo a la izquierda y hacia arriba a la derecha (como Serum/Vital)
+            const float pn = std::clamp(float(o) * std::clamp(spread01, 0.0f, 1.0f), -1.0f, 1.0f);
+            panL_[size_t(i)] = 1.0f - std::max(0.0f, pn);
+            panR_[size_t(i)] = 1.0f - std::max(0.0f, -pn);
             const float g = (std::abs(o) < 1.0e-9) ? 1.0f : blend;
             gain_[size_t(i)] = g;
             sum2 += g * g;
@@ -178,7 +183,7 @@ public:
     // warp1 = Bend (curva la fase), warp2 = Sync (repite el ciclo dentro del ciclo). Ambos 0..1
     float process(const WavetableBank& bank, int tab, double baseInc, float pos, float warp1 = 0.0f, float warp2 = 0.0f) noexcept
     {
-        float sum = 0.0f;
+        float sum = 0.0f, sumR = 0.0f;
         const double sync = 1.0 + 7.0 * double(warp2), bend = 1.0 + 3.0 * double(warp1);
         const double slope = sync * bend; // cuánto se acelera la fase: decide el mipmap
         for (int i = 0; i < voices_; ++i)
@@ -215,15 +220,23 @@ public:
                 }
                 v += 0.5f * jump * float(blep);
             }
-            sum += gain_[size_t(i)] * v;
+            const float gv = gain_[size_t(i)] * v;
+            sum += gv * panL_[size_t(i)];
+            sumR += gv * panR_[size_t(i)];
             ph += inc;
             if (ph >= 1.0)
                 ph -= 1.0;
         }
+        right_ = sumR;
         return sum;
     }
 
+    // Canal derecho de la última llamada a process (process devuelve el izquierdo)
+    float right() const noexcept { return right_; }
+
 private:
+    float right_ = 0.0f;
+    std::array<float, kMaxVoices> panL_{{1, 1, 1, 1, 1, 1, 1}}, panR_{{1, 1, 1, 1, 1, 1, 1}};
     std::array<double, kMaxVoices> phase_{}, ratio_{};
     std::array<float, kMaxVoices> gain_{};
     int voices_ = 1;
@@ -237,6 +250,7 @@ public:
         p_ = initial; // los suavizados arrancan en estos valores: sin fundido al cargar
         sr_ = std::max(8000.0, sampleRate);
         invSr_ = 1.0 / sr_;
+        limRel_ = float(1.0 - std::exp(-1.0 / (0.09 * sr_)));
         tabStep_ = float(1.0 / (0.005 * sr_));
         tabA_ = p_.tableA;
         tabB_ = p_.tableB;
@@ -292,8 +306,8 @@ public:
             pan_[i].setTarget(std::clamp(p.pan[i], -1.0f, 1.0f));
         filt1_.setParams(p.f1);
         filt2_.setParams(p.f2);
-        unisonA_.setConfig(p.voices, p.detune, p.blend);
-        unisonB_.setConfig(p.bVoices, p.bDetune, p.bBlend);
+        unisonA_.setConfig(p.voices, p.detune, p.blend, p.spreadA);
+        unisonB_.setConfig(p.bVoices, p.bDetune, p.bBlend, p.spreadB);
         tuneA_ = tuneRatio(p.tuneA);
         tuneB_ = tuneRatio(p.tuneB);
         subMul_ = (p.subOct >= 2) ? 0.25 : 0.5;
@@ -376,7 +390,7 @@ private:
 
     void renderChunk(float* left, float* right, int n) noexcept
     {
-        constexpr float kMixScale = 0.3f; // margen para que el unison no sature
+        constexpr float kMixScale = 0.48f; // +4 dB sobre antes; el limitador de salida protege los picos
         const bool voice = env_.isActive();
         const bool fxLive = fx_ && !fx_->idle();
 
@@ -405,11 +419,17 @@ private:
                 fadeTable(tabA_, gTabA_, p_.tableA);
                 fadeTable(tabB_, gTabB_, p_.tableB);
 
-                float sa = 0.0f, sb = 0.0f, ss = 0.0f, sn = 0.0f;
+                float sa = 0.0f, sb = 0.0f, ss = 0.0f, sn = 0.0f, saR = 0.0f, sbR = 0.0f;
                 if (!lvA_.silent())
-                    sa = la * gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * tuneA_, 0.49), pa, a1, a2);
+                    {
+                        sa = la * gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * tuneA_, 0.49), pa, a1, a2);
+                        saR = la * gTabA_ * unisonA_.right();
+                    }
                 if (!lvB_.silent())
-                    sb = lb * gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * tuneB_, 0.49), pb, b1, b2);
+                    {
+                        sb = lb * gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * tuneB_, 0.49), pb, b1, b2);
+                        sbR = lb * gTabB_ * unisonB_.right();
+                    }
                 if (!lvS_.silent())
                     ss = ls * float(std::sin(2.0 * kPi * subPhase_));
                 subPhase_ += inc * subMul_;
@@ -421,13 +441,13 @@ private:
                     sn = ln * noiseLp_ * noiseGain_;
                 }
 
-                const float src[4] = {sa, sb, ss, sn};
+                const float src[4] = {sa, sb, ss, sn}, srcR[4] = {saR, sbR, ss, sn};
                 float l = 0.0f, r = 0.0f, sl = 0.0f, sr = 0.0f;
                 for (size_t k = 0; k < 4; ++k)
                 {
                     const float pn = pan_[k].next();
                     const float gl = src[k] * (1.0f - std::max(0.0f, pn)); // pan de balance: el centro no cambia el nivel
-                    const float gr = src[k] * (1.0f - std::max(0.0f, -pn));
+                    const float gr = srcR[k] * (1.0f - std::max(0.0f, -pn));
                     if (sep && k == 2)
                     {
                         sl += gl;
@@ -489,10 +509,20 @@ private:
         for (int i = 0; i < n; ++i)
         {
             const float mg = master_.next();
-            left[i] = protect(left[i] * mg, dcXl_, dcYl_);
-            right[i] = protect(right[i] * mg, dcXr_, dcYr_);
+            float yl = left[i] * mg, yr = right[i] * mg;
+            // Limitador de salida (techo -0.45 dBFS): ataque inmediato enlazado en estéreo, release de ~90 ms.
+            // Evita el recorte duro cuando el OTT o la distorsión suben el nivel
+            const float pk = std::max(std::abs(yl), std::abs(yr));
+            const float need = pk > 0.95f ? 0.95f / pk : 1.0f;
+            limGain_ = need < limGain_ ? need : limGain_ + (1.0f - limGain_) * limRel_;
+            yl *= limGain_;
+            yr *= limGain_;
+            left[i] = protect(yl, dcXl_, dcYl_);
+            right[i] = protect(yr, dcXr_, dcYr_);
         }
     }
+
+    float limGain_ = 1.0f, limRel_ = 0.0002f;
 
     float target(size_t k, float level) const noexcept { return p_.mute[k] ? 0.0f : level; }
 
