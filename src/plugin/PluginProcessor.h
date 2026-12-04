@@ -105,6 +105,9 @@ public:
                 return true;
         return false;
     }
+    // ¿El DAW está dando su posición musical? (el LFO anclado la necesita)
+    bool hostSynced() const noexcept { return hostSynced_.load(std::memory_order_relaxed); }
+    bool hostPlaying() const noexcept { return hostPlaying_.load(std::memory_order_relaxed); }
     bool noteActive() const noexcept { return noteActive_.load(std::memory_order_relaxed); }
     float liveLfoPhase(int lfo) const noexcept { return livePhase_[size_t(lfo)].load(std::memory_order_relaxed); }
 
@@ -188,6 +191,7 @@ private:
     std::atomic<int> previewReq_{0};
     std::atomic<float> cpu_{0.0f};
     std::atomic<double> hostBpm_{140.0};
+    std::atomic<bool> hostSynced_{false}, hostPlaying_{false};
 
     rdw::MonoSynth engine_;
     rdw::FxRack fx_;

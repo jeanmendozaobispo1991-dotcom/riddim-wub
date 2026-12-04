@@ -156,4 +156,7 @@
     X(lfo1_anchor, "LFO 1 Anclar", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
     X(lfo2_anchor, "LFO 2 Anclar", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
     X(lfo3_anchor, "LFO 3 Anclar", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
-    X(sub_shape, "Sub Forma", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false)
+    X(sub_shape, "Sub Forma", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(lfo1_phase, "LFO 1 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false) \
+    X(lfo2_phase, "LFO 2 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false) \
+    X(lfo3_phase, "LFO 3 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false)

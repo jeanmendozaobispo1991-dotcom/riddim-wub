@@ -184,6 +184,20 @@ public:
         g.setColour(colour_);
         g.strokePath(p, juce::PathStrokeType(2.0f));
 
+        // Estado de la sincronización con el DAW (para saber si el LFO está anclado a la línea de tiempo)
+        {
+            const auto* sy = proc_.apvts.getRawParameterValue("lfo" + juce::String(lfo_ + 1) + "_sync");
+            const auto* an = proc_.apvts.getRawParameterValue("lfo" + juce::String(lfo_ + 1) + "_anchor");
+            if (sy && an && sy->load() > 0.5f && an->load() > 0.5f && !compactStatusHidden())
+            {
+                const bool ok = proc_.hostSynced();
+                g.setFont(boldFont(8.5f, 0.04f));
+                g.setColour(ok ? col::teal : col::dim);
+                g.drawText(ok ? U("● ANCLADO AL DAW") : (proc_.hostPlaying() ? U("○ DAW SIN POSICIÓN") : U("○ LIBRE (DAW parado)")),
+                           juce::Rectangle<int>(int(W) - 170, 4, 164, 12), juce::Justification::centredRight);
+            }
+        }
+
         // Puntos y asas de curvatura (como en Vital/Serum)
         if (!pen_)
         {
@@ -434,6 +448,7 @@ private:
 
     float shapeH() const { return scope_ ? float(getHeight()) - 52.0f : float(getHeight()); }
 
+    bool compactStatusHidden() const { return getWidth() < 300; }
     using Nodes = std::vector<RiddimWubProcessor::ShapeNode>;
     float yPix(float v) const { return shapeH() * (0.5f - 0.46f * v); }
 
@@ -585,7 +600,7 @@ public:
           mode_(p.apvts, key("mode"), {"TRIG", "ENV", "OFF"}, srcColour(idx)), sync_(p.apvts, key("sync"), "BPM"),
           dot_(p.apvts, key("dot"), "DOT"), trip_(p.apvts, key("trip"), "TRIP"), anch_(p.apvts, key("anchor"), "ANCH"), rate_("Rate", srcColour(idx)),
           div_("Tiempo", srcColour(idx)), rise_("Rise", srcColour(idx)), delay_("Delay", srcColour(idx)),
-          smooth_("Smooth", srcColour(idx)), fGx_("Grid X"), fGy_("Grid Y"), snap_("SNAP"), pen_(U("LÁPIZ")), save_("GUARDAR"), load_("CARGAR")
+          smooth_("Smooth", srcColour(idx)), phase_("Fase", srcColour(idx)), fGx_("Grid X"), fGy_("Grid Y"), snap_("SNAP"), pen_(U("LÁPIZ")), save_("GUARDAR"), load_("CARGAR")
     {
         shape_.setScope(!compact);
         addAndMakeVisible(shape_);
@@ -624,6 +639,7 @@ public:
         rise_.attach(p.apvts, pre + "rise_ms", [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; });
         delay_.attach(p.apvts, pre + "delay_ms", [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; });
         smooth_.attach(p.apvts, pre + "smooth", pct);
+        phase_.attach(p.apvts, pre + "phase", [](double v) { return juce::String(juce::roundToInt(v * 360.0)) + juce::String::fromUTF8("°"); });
 
         syncAtt_ = std::make_unique<juce::ParameterAttachment>(*p.apvts.getParameter(pre + "sync"), [this](float v) {
             rate_.setVisible(v < 0.5f);
@@ -635,7 +651,7 @@ public:
 
         if (!compact)
         {
-            for (auto* k : {&rise_, &delay_, &smooth_})
+            for (auto* k : {&rise_, &delay_, &smooth_, &phase_})
                 addAndMakeVisible(*k);
             for (auto* f : {&fGx_, &fGy_})
             {
@@ -700,13 +716,14 @@ public:
                 b->setBounds(pr.removeFromLeft(w).reduced(1, 0));
             r.removeFromTop(6);
             auto k = r.removeFromTop(78);
-            const int cw = k.getWidth() / 4;
+            const int cw = k.getWidth() / 5;
             auto first = k.removeFromLeft(cw);
             rate_.setBounds(first);
             div_.setBounds(first);
             rise_.setBounds(k.removeFromLeft(cw));
             delay_.setBounds(k.removeFromLeft(cw));
-            smooth_.setBounds(k);
+            smooth_.setBounds(k.removeFromLeft(cw));
+            phase_.setBounds(k);
             r.removeFromTop(2);
             auto row = r.removeFromTop(24);
             anch_.setVisible(true);
@@ -762,7 +779,7 @@ private:
     ShapeEditor shape_;
     ChoiceRow mode_;
     ToggleBtn sync_, dot_, trip_, anch_;
-    Knob rate_, div_, rise_, delay_, smooth_;
+    Knob rate_, div_, rise_, delay_, smooth_, phase_;
     Field fGx_, fGy_;
     juce::TextButton snap_, pen_, save_, load_;
     juce::OwnedArray<juce::TextButton> presets_;

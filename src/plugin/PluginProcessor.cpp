@@ -93,7 +93,7 @@ RiddimWubProcessor::RiddimWubProcessor()
     for (int i = 0; i < 10; ++i)
         order_[size_t(i)].store(i);
     for (int i = 0; i < 3; ++i)
-        fillShapePreset(i, 1); // por defecto triángulo, como el LFO inicial de Vital
+        fillShapePreset(i, 6); // por defecto triángulo que empieza abajo, como el LFO inicial de Vital
     for (int i = 0; i < 3; ++i)
         ms_.lfo[size_t(i)].setTable(shapes_[size_t(i)].data());
     engine_.setFx(&fx_);
@@ -222,6 +222,7 @@ std::array<rdw::LfoParams, 3> RiddimWubProcessor::toLfo(const float* v, const fl
         o.delayMs = v[b + 7];
         o.smooth = v[b + 8];
         o.anchor = v[pid::lfo1_anchor + i] > 0.5f;
+        o.phase0 = v[pid::lfo1_phase + i];
     }
     return out;
 }
@@ -283,6 +284,7 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     // Tempo del DAW; si no lo envía, 140 BPM
     double bpm = 140.0;
+    hostPlaying_.store(false, std::memory_order_relaxed);
     ppq_ = -1.0; // sin posición del DAW (parado o sin DAW): el LFO corre libre y se reinicia con cada nota
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
@@ -291,9 +293,18 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
                 if (*b > 20.0)
                     bpm = *b;
             if (pos->getIsPlaying())
+            {
+                // Posición musical: primero la que da el DAW; si no la da, se calcula con el tiempo y el tempo
                 if (auto q = pos->getPpqPosition())
                     ppq_ = *q;
+                else if (auto t = pos->getTimeInSeconds())
+                    ppq_ = *t * bpm / 60.0;
+                else if (auto smp = pos->getTimeInSamples())
+                    ppq_ = double(*smp) / sampleRate_ * bpm / 60.0;
+            }
+            hostPlaying_.store(pos->getIsPlaying(), std::memory_order_relaxed);
         }
+    hostSynced_.store(ppq_ >= 0.0, std::memory_order_relaxed);
     fx_.setTempo(bpm);
     hostBpm_.store(bpm, std::memory_order_relaxed);
 
@@ -472,6 +483,7 @@ float RiddimWubProcessor::presetShapeValue(int kind, int i)
     case 2: return float(-1.0 + 2.0 * x);
     case 3: return float(1.0 - 2.0 * x);
     case 4: return x < 0.5 ? 1.0f : -1.0f;
+    case 6: return float(x < 0.5 ? -1.0 + 4.0 * x : 3.0 - 4.0 * x); // triángulo que empieza abajo
     default:
     {
         // Escalones al azar, siempre los mismos
@@ -588,6 +600,7 @@ void RiddimWubProcessor::fillShapePreset(int lfo, int kind)
     case 2: setNodes(lfo, {{0.0f, -1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}); break;
     case 3: setNodes(lfo, {{0.0f, 1.0f, 1.0f}, {1.0f, -1.0f, 1.0f}}); break;
     case 4: setNodes(lfo, {{0.0f, 1.0f, 1.0f}, {0.5f, 1.0f, 1.0f}, {0.5f, -1.0f, 1.0f}, {1.0f, -1.0f, 1.0f}}); break;
+    case 6: setNodes(lfo, {{0.0f, -1.0f, 1.0f}, {0.5f, 1.0f, 1.0f}, {1.0f, -1.0f, 1.0f}}); break;
     default: break;
     }
 }
@@ -692,7 +705,7 @@ void RiddimWubProcessor::loadExtraFromState()
             mod_[size_t(dest)][size_t(slot)].amount.store(juce::jlimit(-1.0f, 1.0f, f[2].getFloatValue()));
     }
 
-    const int kinds[3] = {1, 1, 1};
+    const int kinds[3] = {6, 6, 6};
     for (int i = 0; i < 3; ++i)
     {
         if (shapeText[i].isEmpty() || !shapeFromString(i, shapeText[i]))
@@ -774,7 +787,7 @@ void RiddimWubProcessor::resetToDefaults()
             s.src.store(-1);
             s.amount.store(0.0f);
         }
-    const int kinds[3] = {1, 1, 1};
+    const int kinds[3] = {6, 6, 6};
     for (int i = 0; i < 3; ++i)
         fillShapePreset(i, kinds[i]);
     for (int i = 0; i < 10; ++i)

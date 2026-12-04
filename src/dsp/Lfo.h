@@ -24,6 +24,7 @@ struct LfoParams
     float riseMs = 0.0f;
     float delayMs = 0.0f;
     float smooth = 0.0f; // 0..1
+    float phase0 = 0.0f; // fase inicial 0..1 (desplaza la forma respecto al tiempo)
     bool anchor = true;  // con BPM: la fase sigue la posición del DAW (no se reinicia con cada nota)
 };
 
@@ -70,7 +71,7 @@ public:
         if (p.mode == kLfoOff)
             return;
         if (!anchored || p.mode == kLfoEnv)
-            phase_ = 0.0;
+            phase_ = double(p.phase0);
         elapsed_ = 0.0;
         done_ = false;
     }
@@ -88,7 +89,7 @@ public:
             {
                 // Anclado a la línea de tiempo: la fase es la posición musical dentro del ciclo
                 const double ppq = ppqStart + dt * std::max(bpm, 20.0) / 60.0;
-                const double cyc = ppq / lfoCycleBeats(p);
+                const double cyc = ppq / lfoCycleBeats(p) + double(p.phase0);
                 phase_ = cyc - std::floor(cyc);
             }
             else if (!done_)
