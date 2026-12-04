@@ -14,7 +14,7 @@ namespace rdw {
 struct FxParams
 {
     struct Dist { bool on = false; int mode = 1; float drive = 0.3f, mix = 1.0f; } dist;           // 0 Fold 1 Soft 2 Hard
-    struct Ott { bool on = false; float depth = 0.5f, time = 0.5f, mix = 1.0f, up = 0.6f, down = 0.6f, outDb = 0.0f, thresh = 0.5f, attackMs = 3.0f, releaseMs = 90.0f, xLow = 88.3f, xHigh = 2500.0f; bool multi = true; } ott;
+    struct Ott { bool on = false; float depth = 1.0f, time = 0.5f, mix = 1.0f, up = 1.0f, down = 1.0f, outDb = 0.0f, thresh = 0.5f, attackMs = 1.0f, releaseMs = 50.0f, xLow = 88.3f, xHigh = 2500.0f, inDb = 5.2f; bool multi = true; } ott;
     struct Eq { bool on = false; float low = 0.0f, mid = 0.0f, midFreq = 1000.0f, high = 0.0f; } eq; // dB
     struct Flt { bool on = false; int type = kLowpass; float cutoff = 8000.0f, res = 0.2f, mix = 1.0f; } flt;
     struct Shift { bool on = false; float hz = 0.0f, mix = 1.0f; } shift;
@@ -267,7 +267,7 @@ public:
         }
         detUp_ = float(1.0 - std::exp(-1.0 / (0.003 * sr_)));  // potencia: sube en 3 ms
         detDn_ = float(1.0 - std::exp(-1.0 / (0.030 * sr_)));  // y baja en 30 ms (RMS corto)
-        mix_.set(p.mix);
+        mix_.set(std::clamp(p.mix, 0.0f, 1.0f) * std::clamp(p.depth, 0.0f, 1.0f)); // Depth = seco/mojado, como el OTT original
         out_.set(float(std::pow(10.0, double(p.outDb) / 20.0)));
     }
 
@@ -282,46 +282,34 @@ public:
         outGainDb.fill(0.0f);
     }
 
-    // Curva estática de una banda (dB de entrada -> dB de ganancia). La usa también la gráfica de la interfaz
-    // thresh/down/up/depth en 0..1. band 0..2
-    static float gainCurveDb(float levelDb, int band, float thresh, float down, float up) noexcept
+    // Curva estática de una banda (dB de nivel -> dB de ganancia), igual que el OTT original: UN solo umbral por banda
+    // que gobierna las dos compresiones. Por encima del umbral la salida casi no sube (razón hasta 66:1) y por debajo
+    // sube con razón de hasta 4:1, así que todo se acerca al mismo nivel. Las usa también la gráfica de la interfaz.
+    static float thresholdDb(float thresh) noexcept { return -24.0f - 40.0f * (thresh - 0.5f); }
+
+    static float gainCurveDb(float levelDb, float thresh, float down, float up) noexcept
     {
-        static constexpr float base[3] = {-16.0f, -20.0f, -26.0f}; // los agudos tienen menos energía: umbral más bajo
-        const float td = base[band] - 28.0f * (thresh - 0.5f);
-        const float tu = td - 14.0f;
+        const float td = thresholdDb(thresh);
         const float sd = 1.0f - 1.0f / (1.0f + 65.0f * std::clamp(down, 0.0f, 1.0f)); // razón 1:1 .. 66:1
         const float su = 0.75f * std::clamp(up, 0.0f, 1.0f);                           // razón 1:1 .. 4:1
         constexpr float knee = 6.0f;
-        float g = 0.0f;
-        const float over = levelDb - td;
-        if (over > knee * 0.5f)
-            g -= over * sd;
-        else if (over > -knee * 0.5f)
-        {
-            const float x = over + knee * 0.5f;
-            g -= sd * x * x / (2.0f * knee);
-        }
-        const float under = tu - levelDb;
-        float gu = 0.0f;
-        if (under > knee * 0.5f)
-            gu = under * su;
-        else if (under > -knee * 0.5f)
-        {
-            const float x = under + knee * 0.5f;
-            gu = su * x * x / (2.0f * knee);
-        }
-        // Suelo de ruido: por debajo de -75 dB no se sube nada (evita inflar el silencio y el ruido de fondo)
-        const float gate = std::clamp((levelDb + 85.0f) / 15.0f, 0.0f, 1.0f);
-        g += std::min(gu, 30.0f) * gate * gate * (3.0f - 2.0f * gate);
-        return g;
+        const auto soft = [](float x) { // x positivo: dB pasados del umbral, con rodilla suave
+            return x > knee * 0.5f ? x : (x > -knee * 0.5f ? (x + knee * 0.5f) * (x + knee * 0.5f) / (2.0f * knee) : 0.0f);
+        };
+        // Suelo de ruido: por debajo de -90 dB no se sube nada (evita inflar el silencio)
+        const float gate = std::clamp((levelDb + 90.0f) / 15.0f, 0.0f, 1.0f);
+        const float up_ = std::min(su * soft(td - levelDb), 36.0f) * gate * gate * (3.0f - 2.0f * gate);
+        return up_ - sd * soft(levelDb - td);
     }
 
-    // Ganancia de salida fija por banda (como los +10.3 / +5.7 / +10.3 dB del preset de Ableton, a escala), compensa lo comprimido
-    static float makeupDb(int band, float down, float depth) noexcept
+    // Ganancia de salida por banda del preset de Ableton (+10.3 / +5.7 / +10.3 dB) menos una compensación fija
+    // para que el volumen total quede parecido al de entrada
+    static float bandOutDb(int band) noexcept
     {
-        static constexpr float m[3] = {5.0f, 3.0f, 5.0f};
-        return m[band] * std::clamp(down, 0.0f, 1.0f) * depth;
+        static constexpr float m[3] = {10.3f, 5.7f, 10.3f};
+        return m[band] - kStageComp;
     }
+    static constexpr float kStageComp = 0.0f;
 
     // Se leen desde la interfaz para los medidores (lecturas sin bloqueo; basta con que sean aproximadas)
     std::array<float, 3> outInDb{{-90.0f, -90.0f, -90.0f}}, outGainDb{};
@@ -332,12 +320,10 @@ public:
         float* io[2] = {l, r};
         mix_.begin(n);
         out_.begin(n);
-        const float depth = std::clamp(p_.depth, 0.0f, 1.0f);
         const int nb = p_.multi ? 3 : 1;
-        std::array<float, 3> mk{};
-        for (int b = 0; b < 3; ++b)
-            mk[size_t(b)] = std::pow(10.0f, makeupDb(b, p_.down, depth) / 20.0f);
+        const float inDb = std::clamp(p_.inDb, -24.0f, 36.0f);
 
+        const float inPow = std::pow(10.0f, inDb / 10.0f);
         for (int i = 0; i < n; ++i)
         {
             float band[2][3], dry[2];
@@ -378,17 +364,18 @@ public:
             for (int b = 0; b < nb; ++b)
             {
                 // Nivel RMS enlazado: potencia media de ambos canales, rápida hacia arriba y algo más lenta hacia abajo
-                const float pin = 0.5f * (band[0][b] * band[0][b] + band[1][b] * band[1][b]);
+                const float pin = 0.5f * (band[0][b] * band[0][b] + band[1][b] * band[1][b]) * inPow;
                 float& pw = pw_[size_t(b)];
                 pw += (pin > pw ? detUp_ : detDn_) * (pin - pw);
                 const float L = 10.0f * std::log10(pw + 1.0e-12f) + 3.0f; // +3 dB: un seno de pico 1 queda en 0 dB
 
-                const float g = gainCurveDb(L, nb == 1 ? 1 : b, p_.thresh, p_.down, p_.up) * depth;
+                const float g = gainCurveDb(L, p_.thresh, p_.down, p_.up);
                 float& cur = gdb_[size_t(b)];
                 cur += (g < cur ? att_[size_t(b)] : rel_[size_t(b)]) * (g - cur);
-                gain_[size_t(b)] = std::exp(cur * 0.11512925f) * mk[size_t(nb == 1 ? 1 : b)];
+                const float net = cur + inDb + bandOutDb(nb == 1 ? 1 : b);
+                gain_[size_t(b)] = std::exp(net * 0.11512925f);
                 outInDb[size_t(b)] = L;
-                outGainDb[size_t(b)] = cur;
+                outGainDb[size_t(b)] = net;
             }
 
             for (int ch = 0; ch < 2; ++ch)

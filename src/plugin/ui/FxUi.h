@@ -102,7 +102,7 @@ public:
         add(p, "OTT", col::violet, "fx_ott_on",
             {{"Depth", "fx_ott_depth", pct}, {"Umbral", "fx_ott_thresh", pct}, {"Down", "fx_ott_down", pct},
              {"Up", "fx_ott_up", pct}, {"Ataque", "fx_ott_atk", ms}, {"Release", "fx_ott_rel", ms},
-             {"Mezcla", "fx_ott_mix", pct}, {"Gain", "fx_ott_out", db}},
+             {"Entrada", "fx_ott_in", db}, {"Gain", "fx_ott_out", db}},
             std::make_unique<OttGraph>(p, col::violet), "fx_ott_multi", "MB");
         add(p, "EQ", col::cyan, "fx_eq_on", {{"Graves", "fx_eq_low", db}, {"Medios", "fx_eq_mid", db}, {"Freq", "fx_eq_midfreq", hz}, {"Agudos", "fx_eq_high", db}},
             std::make_unique<EqGraph>(ap, col::cyan));

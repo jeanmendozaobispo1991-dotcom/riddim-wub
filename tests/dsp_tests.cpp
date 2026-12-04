@@ -888,7 +888,8 @@ static void testOtt()
         p.depth = 0.0f;
         o.set(p);
         auto l = tone(f, 0.5f, 48000), r = l;
-        o.process(l.data(), r.data(), int(l.size()));
+        for (int s0 = 0; s0 < 48000; s0 += 250) // por bloques, como en un anfitrión: el cambio de Depth se suaviza dentro de cada bloque
+            o.process(l.data() + s0, r.data() + s0, 250);
         const double db = 20.0 * std::log10(rmsTail(l) / rmsTail(tone(f, 0.5f, 48000)));
         worst = std::max(worst, std::abs(db));
     }

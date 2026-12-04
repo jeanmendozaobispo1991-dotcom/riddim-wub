@@ -100,7 +100,7 @@
     X(fx_dist_drive, "Distorsión Drive", 'F', 0.0f, 1.0f, 0.3f, 1.0f, 0.0f, "", true) \
     X(fx_dist_mix, "Distorsión Mezcla", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
     X(fx_ott_on, "OTT Activo", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
-    X(fx_ott_depth, "OTT Depth", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
+    X(fx_ott_depth, "OTT Depth", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
     X(fx_ott_time, "OTT Time", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
     X(fx_ott_mix, "OTT Mezcla", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
     X(fx_eq_on, "EQ Activo", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
@@ -141,14 +141,15 @@
     X(fx_reverb_mix, "Reverb Mezcla", 'F', 0.0f, 1.0f, 0.25f, 1.0f, 0.0f, "", true) \
     X(oscA_table, "Osc A Tabla", 'I', 0.0f, 15.0f, 0.0f, 1.0f, 1.0f, "", false) \
     X(oscB_table, "Osc B Tabla", 'I', 0.0f, 15.0f, 0.0f, 1.0f, 1.0f, "", false) \
-    X(fx_ott_up, "OTT Up", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
-    X(fx_ott_down, "OTT Down", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
+    X(fx_ott_up, "OTT Up", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
+    X(fx_ott_down, "OTT Down", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
     X(fx_ott_out, "OTT Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.0f, "", true) \
     X(fx_ott_thresh, "OTT Umbral", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
-    X(fx_ott_atk, "OTT Ataque", 'F', 0.1f, 100.0f, 3.0f, 0.4f, 0.01f, " ms", false) \
-    X(fx_ott_rel, "OTT Release", 'F', 5.0f, 1000.0f, 90.0f, 0.4f, 0.1f, " ms", false) \
+    X(fx_ott_atk, "OTT Ataque", 'F', 0.1f, 100.0f, 1.0f, 0.4f, 0.01f, " ms", false) \
+    X(fx_ott_rel, "OTT Release", 'F', 5.0f, 1000.0f, 50.0f, 0.4f, 0.1f, " ms", false) \
     X(fx_ott_multi, "OTT Multibanda", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
     X(oscA_stereo, "Osc A Estéreo", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
     X(oscB_stereo, "Osc B Estéreo", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
     X(fx_ott_xlow, "OTT Cruce graves", 'F', 40.0f, 400.0f, 88.3f, 0.5f, 0.1f, " Hz", false) \
-    X(fx_ott_xhigh, "OTT Cruce agudos", 'F', 800.0f, 9000.0f, 2500.0f, 0.5f, 1.0f, " Hz", false)
+    X(fx_ott_xhigh, "OTT Cruce agudos", 'F', 800.0f, 9000.0f, 2500.0f, 0.5f, 1.0f, " Hz", false) \
+    X(fx_ott_in, "OTT Entrada", 'F', -12.0f, 24.0f, 5.2f, 1.0f, 0.1f, " dB", true)
