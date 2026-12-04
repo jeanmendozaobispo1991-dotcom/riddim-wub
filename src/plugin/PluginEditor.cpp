@@ -6,14 +6,14 @@ void RiddimWubEditor::Content::paint(juce::Graphics& g)
 {
     g.fillAll(col::bg0);
 
-    // Logo
-    g.setColour(col::text);
-    g.setFont(boldFont(18.0f, 0.12f));
-    g.drawText("RIDDIM", 16, 16, 80, 44, juce::Justification::centredLeft);
+    // Logo: RIDDIM en gris azulado y WUB en turquesa, como la maqueta
+    const auto f = boldFont(25.0f, 0.04f);
+    g.setFont(f);
+    const float w1 = f.getStringWidthFloat("RIDDIM");
+    g.setColour(juce::Colour(0xff7f849c));
+    g.drawText("RIDDIM", juce::Rectangle<float>(16.0f, 16.0f, w1 + 4.0f, 44.0f), juce::Justification::centredLeft);
     g.setColour(col::teal);
-    g.drawText(U("·"), 82, 16, 12, 44, juce::Justification::centred);
-    g.setColour(col::text);
-    g.drawText("WUB", 94, 16, 60, 44, juce::Justification::centredLeft);
+    g.drawText("WUB", juce::Rectangle<float>(16.0f + w1, 16.0f, 70.0f, 44.0f), juce::Justification::centredLeft);
 }
 
 RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)

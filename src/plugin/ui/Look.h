@@ -65,20 +65,29 @@ public:
 
         juce::Path track;
         track.addCentredArc(c.x, c.y, r - 3.0f, r - 3.0f, 0.0f, startA, endA, true);
-        g.setColour(col::line);
-        g.strokePath(track, juce::PathStrokeType(5.0f));
+        g.setColour(col::line.brighter(0.05f));
+        g.strokePath(track, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         juce::Path val;
         val.addCentredArc(c.x, c.y, r - 3.0f, r - 3.0f, 0.0f, startA, a, true);
+        if (en && pos > 0.001f)
+        {
+            g.setColour(fill.withAlpha(0.16f)); // brillo suave alrededor del arco
+            g.strokePath(val, juce::PathStrokeType(9.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
         g.setColour(en ? fill : fill.withAlpha(0.3f));
-        g.strokePath(val, juce::PathStrokeType(5.0f));
+        g.strokePath(val, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        g.setColour(col::bg0);
-        g.fillEllipse(c.x - (r - 8.0f), c.y - (r - 8.0f), 2.0f * (r - 8.0f), 2.0f * (r - 8.0f));
+        // Centro con degradado y aro fino
+        const float ri = r - 8.5f;
+        g.setGradientFill(juce::ColourGradient(col::bg2.brighter(0.08f), c.x, c.y - ri, col::bg0, c.x, c.y + ri, false));
+        g.fillEllipse(c.x - ri, c.y - ri, 2.0f * ri, 2.0f * ri);
+        g.setColour(col::line2.withAlpha(0.8f));
+        g.drawEllipse(c.x - ri, c.y - ri, 2.0f * ri, 2.0f * ri, 1.0f);
 
         juce::Path needle;
-        needle.addRoundedRectangle(-1.0f, -(r - 9.0f), 2.0f, r * 0.5f, 1.0f);
-        g.setColour(en ? col::text : col::dim.withAlpha(0.4f));
+        needle.addRoundedRectangle(-1.0f, -(r - 9.5f), 2.0f, r * 0.45f, 1.0f);
+        g.setColour(en ? col::text.withAlpha(0.92f) : col::dim.withAlpha(0.4f));
         g.fillPath(needle, juce::AffineTransform::rotation(a).translated(c.x, c.y));
     }
 
@@ -130,9 +139,9 @@ public:
         const auto onColour = b.getProperties().contains("mute") ? col::red : col::teal;
         const auto fill = on ? onColour : (highlighted && b.isEnabled() ? col::bg2 : col::bg0);
         g.setColour(fill);
-        g.fillRoundedRectangle(r, 8.0f);
+        g.fillRoundedRectangle(r, 9.0f);
         g.setColour(on ? onColour : col::line2);
-        g.drawRoundedRectangle(r, 8.0f, 1.0f);
+        g.drawRoundedRectangle(r, 9.0f, 1.0f);
     }
 
     void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) override

@@ -42,10 +42,14 @@ public:
         g.setColour(col::line);
         g.drawRoundedRectangle(b, 14.0f, 1.0f);
 
+        g.setColour(col::line2.withAlpha(0.5f)); // filo de luz arriba
+        g.drawLine(16.0f, 1.0f, b.getWidth() - 16.0f, 1.0f, 1.0f);
+        g.setColour(accent_.withAlpha(0.22f)); // punto con brillo
+        g.fillEllipse(11.0f, 14.0f, 13.0f, 13.0f);
         g.setColour(accent_);
         g.fillEllipse(14.0f, 17.0f, 7.0f, 7.0f);
         g.setColour(col::text);
-        g.setFont(boldFont(12.0f, 0.1f));
+        g.setFont(boldFont(13.5f, 0.05f));
         g.drawText(title_, 28, 10, getWidth() - 40, 20, juce::Justification::centredLeft);
 
         if (badge_.isNotEmpty())
@@ -91,10 +95,10 @@ public:
             l->setInterceptsMouseClicks(false, false);
             addAndMakeVisible(*l);
         }
-        nameLabel_.setFont(boldFont(10.0f, 0.06f));
+        nameLabel_.setFont(boldFont(10.5f, 0.06f));
         nameLabel_.setColour(juce::Label::textColourId, col::dim);
         nameLabel_.setText(name_.toUpperCase(), juce::dontSendNotification);
-        valueLabel_.setFont(boldFont(10.0f));
+        valueLabel_.setFont(boldFont(11.0f));
         valueLabel_.setColour(juce::Label::textColourId, col::text);
         slider_.onValueChange = [this] { refresh(); repaint(); };
     }
@@ -389,13 +393,17 @@ public:
                 g.setGradientFill(juce::ColourGradient(colour_.withAlpha(0.30f), 0.0f, base - amp,
                                                        colour_.withAlpha(0.0f), 0.0f, base + amp * 0.5f, false));
                 g.fillPath(fill);
+                g.setColour(colour_.withAlpha(0.18f)); // brillo
+                g.strokePath(p, juce::PathStrokeType(7.0f));
+                g.setColour(colour_.withAlpha(0.30f));
+                g.strokePath(p, juce::PathStrokeType(4.0f));
                 g.setColour(colour_);
                 g.strokePath(p, juce::PathStrokeType(2.2f));
             }
             else
             {
-                g.setColour(col::dim.withAlpha(0.28f));
-                g.strokePath(p, juce::PathStrokeType(1.0f));
+                g.setColour(col::dim.withAlpha(0.22f + 0.16f * float(kLines - 1 - i) / float(kLines - 1)));
+                g.strokePath(p, juce::PathStrokeType(1.1f));
             }
         }
     }
