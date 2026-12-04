@@ -93,7 +93,7 @@ RiddimWubProcessor::RiddimWubProcessor()
     for (int i = 0; i < 10; ++i)
         order_[size_t(i)].store(i);
     for (int i = 0; i < 3; ++i)
-        fillShapePreset(i, i == 0 ? 0 : (i == 1 ? 1 : 3));
+        fillShapePreset(i, 1); // por defecto triángulo, como el LFO inicial de Vital
     for (int i = 0; i < 3; ++i)
         ms_.lfo[size_t(i)].setTable(shapes_[size_t(i)].data());
     engine_.setFx(&fx_);
@@ -682,7 +682,7 @@ void RiddimWubProcessor::loadExtraFromState()
             mod_[size_t(dest)][size_t(slot)].amount.store(juce::jlimit(-1.0f, 1.0f, f[2].getFloatValue()));
     }
 
-    const int kinds[3] = {0, 1, 3};
+    const int kinds[3] = {1, 1, 1};
     for (int i = 0; i < 3; ++i)
     {
         if (shapeText[i].isEmpty() || !shapeFromString(i, shapeText[i]))
@@ -764,7 +764,7 @@ void RiddimWubProcessor::resetToDefaults()
             s.src.store(-1);
             s.amount.store(0.0f);
         }
-    const int kinds[3] = {0, 1, 3};
+    const int kinds[3] = {1, 1, 1};
     for (int i = 0; i < 3; ++i)
         fillShapePreset(i, kinds[i]);
     for (int i = 0; i < 10; ++i)

@@ -92,7 +92,7 @@ public:
         g.drawText(text_, getLocalBounds().withTrimmedBottom(4), juce::Justification::centred);
 
         // Valor en vivo: barra fina abajo (los LFO van de -1 a 1)
-        const float v = proc_.liveSource(src_);
+        const float v = proc_.sourceUsed(src_) ? proc_.liveSource(src_) : 0.0f; // sin destinos: quieto
         const float u = src_ <= 2 ? 0.5f + 0.5f * v : v;
         g.fillRoundedRectangle(b.getX() + 6.0f, b.getBottom() - 5.0f, std::max(2.0f, (b.getWidth() - 12.0f) * juce::jlimit(0.0f, 1.0f, u)), 2.0f, 1.0f);
     }
@@ -414,7 +414,7 @@ private:
         const float ph = proc_.liveLfoPhase(lfo_), live = proc_.liveSource(lfo_);
         idle_ = ph == lastPhase_ ? idle_ + 1 : 0;
         lastPhase_ = ph;
-        const bool nowActive = idle_ < 6 && proc_.noteActive();
+        const bool nowActive = idle_ < 6 && proc_.noteActive() && proc_.sourceUsed(lfo_); // un LFO sin destinos no se mueve
         if (nowActive)
         {
             active_ = true;

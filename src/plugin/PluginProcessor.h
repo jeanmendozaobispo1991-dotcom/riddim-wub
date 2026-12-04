@@ -97,6 +97,14 @@ public:
     float ottLevelDb(int b) const noexcept { return ottMeter_[size_t(b)].load(std::memory_order_relaxed); }
     float ottGainDb(int b) const noexcept { return ottMeter_[size_t(3 + b)].load(std::memory_order_relaxed); }
     double hostBpm() const noexcept { return hostBpm_.load(std::memory_order_relaxed); }
+    // ¿Alguna perilla usa esta fuente de modulación? Las fuentes sin uso no se animan en la interfaz
+    bool sourceUsed(int src) const
+    {
+        for (const auto& m : allMods())
+            if (m.src == src)
+                return true;
+        return false;
+    }
     bool noteActive() const noexcept { return noteActive_.load(std::memory_order_relaxed); }
     float liveLfoPhase(int lfo) const noexcept { return livePhase_[size_t(lfo)].load(std::memory_order_relaxed); }
 
