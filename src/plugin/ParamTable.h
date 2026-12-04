@@ -152,4 +152,8 @@
     X(oscB_stereo, "Osc B Estéreo", 'F', 0.0f, 1.0f, 0.6f, 1.0f, 0.0f, "", true) \
     X(fx_ott_xlow, "OTT Cruce graves", 'F', 40.0f, 400.0f, 88.3f, 0.5f, 0.1f, " Hz", false) \
     X(fx_ott_xhigh, "OTT Cruce agudos", 'F', 800.0f, 9000.0f, 2500.0f, 0.5f, 1.0f, " Hz", false) \
-    X(fx_ott_in, "OTT Entrada", 'F', -12.0f, 24.0f, 5.2f, 1.0f, 0.1f, " dB", true)
+    X(fx_ott_in, "OTT Entrada", 'F', -12.0f, 24.0f, 5.2f, 1.0f, 0.1f, " dB", true) \
+    X(lfo1_anchor, "LFO 1 Anclar", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
+    X(lfo2_anchor, "LFO 2 Anclar", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
+    X(lfo3_anchor, "LFO 3 Anclar", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
+    X(sub_shape, "Sub Forma", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false)

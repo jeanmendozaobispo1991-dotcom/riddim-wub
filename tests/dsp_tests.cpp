@@ -860,6 +860,64 @@ static void testStereoUnison()
     CHECK(m1 > -3.0, "al sumar a mono no se pierde más de 3 dB");
 }
 
+static void testLfoAnchor()
+{
+    std::printf("LFO anclado al DAW\n");
+    static std::atomic<float> tab[64];
+    for (int i = 0; i < 64; ++i)
+        tab[i].store(float(i) / 32.0f - 1.0f);
+    rdw::Lfo l;
+    l.prepare(48000.0);
+    l.setTable(tab);
+    rdw::LfoParams p;
+    p.sync = true;
+    p.div = 3; // 1/8: un ciclo cada media negra
+    p.anchor = true;
+    const double bpm = 120.0;
+    double ppq = 3.3; // empieza fuera de rejilla
+    double worst = 0.0;
+    for (int b = 0; b < 3000; ++b)
+    {
+        if (b == 1234)
+            l.noteOn(p, true); // una nota en mitad del ciclo no debe reiniciar la fase
+        l.advance(32, bpm, p, ppq);
+        ppq += 32.0 / 48000.0 * bpm / 60.0;
+        const double cyc = ppq / 0.5;
+        double d = std::abs((cyc - std::floor(cyc)) - double(l.phase()));
+        d = std::min(d, 1.0 - d);
+        worst = std::max(worst, d);
+    }
+    std::printf("  desvío máximo de fase respecto a la rejilla: %.5f ciclos\n", worst);
+    CHECK(worst < 0.002, "la fase del LFO coincide con la posición musical aunque haya notas fuera de rejilla");
+}
+
+static void testSubShapes()
+{
+    std::printf("Formas del Sub\n");
+    for (int sh = 0; sh < rdw::kSubShapes; ++sh)
+    {
+        double pk = 0, mean = 0, ph = 0, rms = 0;
+        const double inc = 110.0 / 48000.0;
+        const int n = 48000;
+        bool finite = true;
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = rdw::subWave(sh, ph, inc);
+            finite = finite && std::isfinite(v);
+            pk = std::max(pk, double(std::abs(v)));
+            mean += v;
+            rms += double(v) * v;
+            ph += inc;
+            ph -= std::floor(ph);
+        }
+        mean /= n;
+        rms = std::sqrt(rms / n);
+        std::printf("  %-15s pico %.2f, continua %+.3f, rms %.2f\n", rdw::subShapeName(sh), pk, mean, rms);
+        CHECK(finite && pk < 1.2 && pk > 0.5, "la forma del Sub es finita y de nivel razonable");
+        CHECK(std::abs(mean) < 0.03, "la forma del Sub no tiene componente continua");
+    }
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1043,6 +1101,8 @@ int main()
     testLfo();
     testFx();
     testOtt();
+    testSubShapes();
+    testLfoAnchor();
     testStereoUnison();
     testWarp();
     if (g_failures == 0)

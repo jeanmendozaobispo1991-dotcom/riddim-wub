@@ -583,7 +583,7 @@ public:
     LfoBody(RiddimWubProcessor& p, int idx, bool compact)
         : proc_(p), idx_(idx), compact_(compact), shape_(p, idx, srcColour(idx)),
           mode_(p.apvts, key("mode"), {"TRIG", "ENV", "OFF"}, srcColour(idx)), sync_(p.apvts, key("sync"), "BPM"),
-          dot_(p.apvts, key("dot"), "DOT"), trip_(p.apvts, key("trip"), "TRIP"), rate_("Rate", srcColour(idx)),
+          dot_(p.apvts, key("dot"), "DOT"), trip_(p.apvts, key("trip"), "TRIP"), anch_(p.apvts, key("anchor"), "ANCH"), rate_("Rate", srcColour(idx)),
           div_("Tiempo", srcColour(idx)), rise_("Rise", srcColour(idx)), delay_("Delay", srcColour(idx)),
           smooth_("Smooth", srcColour(idx)), fGx_("Grid X"), fGy_("Grid Y"), snap_("SNAP"), pen_(U("LÁPIZ")), save_("GUARDAR"), load_("CARGAR")
     {
@@ -593,6 +593,8 @@ public:
         addAndMakeVisible(sync_);
         addAndMakeVisible(dot_);
         addAndMakeVisible(trip_);
+        addAndMakeVisible(anch_);
+        anch_.setTooltip(U("ANCH: con BPM, el LFO sigue la posición del DAW y no se reinicia con cada nota, así que siempre cae en el compás"));
 
         pen_.setClickingTogglesState(true);
         pen_.setTooltip(U("Lápiz: dibuja la forma a mano. Sin lápiz: puntos arrastrables (doble clic añade o borra, arrastra el círculo del medio para curvar)"));
@@ -683,6 +685,7 @@ public:
             sync_.setBounds(row.removeFromLeft(36));
             dot_.setBounds(row.removeFromLeft(36).reduced(1, 0));
             trip_.setBounds(row.reduced(1, 0));
+            anch_.setVisible(false);
         }
         else
         {
@@ -706,11 +709,12 @@ public:
             smooth_.setBounds(k);
             r.removeFromTop(2);
             auto row = r.removeFromTop(24);
-            sync_.setBounds(row.removeFromLeft(60));
-            dot_.setBounds(row.removeFromLeft(60).reduced(2, 0));
-            trip_.setBounds(row.removeFromLeft(60).reduced(2, 0));
-            row.removeFromLeft(6);
-            snap_.setBounds(row.removeFromLeft(60));
+            anch_.setVisible(true);
+            sync_.setBounds(row.removeFromLeft(46));
+            dot_.setBounds(row.removeFromLeft(44).reduced(1, 0));
+            trip_.setBounds(row.removeFromLeft(46).reduced(1, 0));
+            anch_.setBounds(row.removeFromLeft(52).reduced(1, 0));
+            snap_.setBounds(row.removeFromLeft(52).reduced(1, 0));
             r.removeFromTop(4);
             row = r.removeFromTop(24);
             const int fw = row.getWidth() / 4;
@@ -757,7 +761,7 @@ private:
     bool compact_;
     ShapeEditor shape_;
     ChoiceRow mode_;
-    ToggleBtn sync_, dot_, trip_;
+    ToggleBtn sync_, dot_, trip_, anch_;
     Knob rate_, div_, rise_, delay_, smooth_;
     Field fGx_, fGy_;
     juce::TextButton snap_, pen_, save_, load_;

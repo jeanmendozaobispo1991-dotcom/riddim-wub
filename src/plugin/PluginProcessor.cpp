@@ -157,6 +157,7 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.tuneB = {I(pid::oscB_oct), I(pid::oscB_semi), v[pid::oscB_fine], v[pid::oscB_phase], v[pid::oscB_rand]};
     p.subLevel = v[pid::sub_level];
     p.subOct = I(pid::sub_oct);
+    p.subShape = I(pid::sub_shape);
     p.noiseLevel = v[pid::noise_level];
     p.noiseTone = v[pid::noise_tone];
     for (int k = 0; k < 4; ++k)
@@ -220,6 +221,7 @@ std::array<rdw::LfoParams, 3> RiddimWubProcessor::toLfo(const float* v, const fl
         o.riseMs = v[b + 6];
         o.delayMs = v[b + 7];
         o.smooth = v[b + 8];
+        o.anchor = v[pid::lfo1_anchor + i] > 0.5f;
     }
     return out;
 }
@@ -255,7 +257,9 @@ void RiddimWubProcessor::step(const float* base, double bpm, int n, float* left,
     srcNow[7] = ms_.macro[1];
     const auto lp = toLfo(base, srcNow);
     ms_.env.setParams(base[pid::menv_attack_ms], base[pid::menv_decay_ms], base[pid::menv_sustain], base[pid::menv_release_ms]);
-    ms_.advance(n, bpm, lp);
+    ms_.advance(n, bpm, lp, ppq_);
+    if (ppq_ >= 0.0)
+        ppq_ += double(n) / sampleRate_ * bpm / 60.0;
 
     float v[pid::COUNT];
     applyMods(base, v, ms_.values.data());
@@ -279,11 +283,17 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
 
     // Tempo del DAW; si no lo envía, 140 BPM
     double bpm = 140.0;
+    ppq_ = -1.0; // sin posición del DAW (parado o sin DAW): el LFO corre libre y se reinicia con cada nota
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
             if (auto b = pos->getBpm())
                 if (*b > 20.0)
                     bpm = *b;
+            if (pos->getIsPlaying())
+                if (auto q = pos->getPpqPosition())
+                    ppq_ = *q;
+        }
     fx_.setTempo(bpm);
     hostBpm_.store(bpm, std::memory_order_relaxed);
 
@@ -335,7 +345,7 @@ void RiddimWubProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
                     src[i] = ms_.values[size_t(i)];
                 const auto lp = toLfo(base, src);
                 for (size_t i = 0; i < 3; ++i)
-                    ms_.lfo[i].noteOn(lp[i]);
+                    ms_.lfo[i].noteOn(lp[i], ppq_ >= 0.0 && lp[i].sync && lp[i].anchor);
                 ms_.env.gateOn();
             }
         }

@@ -194,6 +194,7 @@ private:
     rdw::ModSources ms_;
     std::bitset<128> down_;
     double sampleRate_ = 48000.0;
+    double ppq_ = -1.0; // posición del DAW en negras (negativa si no reproduce)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RiddimWubProcessor)
 };

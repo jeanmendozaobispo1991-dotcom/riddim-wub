@@ -97,6 +97,58 @@ private:
     MonitorView view;
 };
 
+// Selector de la forma del Sub: botón con el nombre y menú desplegable (más ◀ ▶ para recorrerlas)
+class SubShapePicker : public juce::Component
+{
+public:
+    SubShapePicker(juce::AudioProcessorValueTreeState& apvts, juce::Colour c) : colour_(c)
+    {
+        att_ = std::make_unique<juce::ParameterAttachment>(*apvts.getParameter("sub_shape"), [this](float v) {
+            cur_ = juce::roundToInt(v);
+            repaint();
+        });
+        att_->sendInitialUpdate();
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    }
+    void paint(juce::Graphics& g) override
+    {
+        const auto b = getLocalBounds().toFloat();
+        g.setColour(col::bg0);
+        g.fillRoundedRectangle(b, 8.0f);
+        g.setColour(colour_.withAlpha(0.7f));
+        g.drawRoundedRectangle(b.reduced(0.5f), 8.0f, 1.2f);
+        g.setColour(col::text);
+        g.setFont(boldFont(10.0f, 0.04f));
+        g.drawText(juce::String("Forma:  ") + rdw::subShapeName(cur_) + "  " + juce::String::fromUTF8("▾"), getLocalBounds(), juce::Justification::centred);
+        g.setColour(col::dim);
+        g.drawText(juce::String::fromUTF8("◀"), getLocalBounds().removeFromLeft(24), juce::Justification::centred);
+        g.drawText(juce::String::fromUTF8("▶"), getLocalBounds().removeFromRight(24), juce::Justification::centred);
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.x < 24)
+            set((cur_ + rdw::kSubShapes - 1) % rdw::kSubShapes);
+        else if (e.x > getWidth() - 24)
+            set((cur_ + 1) % rdw::kSubShapes);
+        else
+        {
+            juce::PopupMenu m;
+            for (int i = 0; i < rdw::kSubShapes; ++i)
+                m.addItem(i + 1, rdw::subShapeName(i), true, i == cur_);
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [this](int r) {
+                if (r > 0)
+                    set(r - 1);
+            });
+        }
+    }
+
+private:
+    void set(int i) { att_->setValueAsCompleteGesture(float(i)); }
+    juce::Colour colour_;
+    int cur_ = 0;
+    std::unique_ptr<juce::ParameterAttachment> att_;
+};
+
 // ---------------------------------------------------------------- Pantalla OSC (osciladores + filtros)
 class OscPage : public juce::Component
 {
@@ -104,7 +156,7 @@ public:
     explicit OscPage(RiddimWubProcessor& p)
         : oscA(p.apvts, "oscA", "OSC A", col::teal), oscB(p.apvts, "oscB", "OSC B", col::pink),
           sub("SUB + RUIDO", col::cyan), subView(ShapeView::SubSine, col::cyan),
-          noiseView(ShapeView::Noise, col::grey), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
+          noiseView(ShapeView::Noise, col::grey), subShape(p.apvts, col::cyan), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
           kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey),
           f1(p, "flt1", "FILTRO 1", col::teal), f2(p, "flt2", "FILTRO 2", col::pink),
           subDirect(p.apvts, "sub_direct", "SUB DIRECTO"), parallel(p.apvts, "flt_parallel", "PARALELO")
@@ -114,6 +166,8 @@ public:
         addAndMakeVisible(oscB);
         addAndMakeVisible(sub);
         sub.addAndMakeVisible(subView);
+        sub.addAndMakeVisible(subShape);
+        subView.bindShape(apvts, "sub_shape");
         sub.addAndMakeVisible(noiseView);
         kSubLevel.attach(apvts, "sub_level", pct);
         kSubOct.attach(apvts, "sub_oct", [](double v) { return juce::String("-") + juce::String(juce::roundToInt(v)) + " oct"; });
@@ -139,11 +193,13 @@ public:
         sub.setBounds(top);
 
         auto s = sub.inner();
-        subView.setBounds(s.removeFromTop(56));
-        s.removeFromTop(2);
-        spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(78));
-        s.removeFromTop(14);
-        noiseView.setBounds(s.removeFromTop(56));
+        subView.setBounds(s.removeFromTop(50));
+        s.removeFromTop(3);
+        subShape.setBounds(s.removeFromTop(22));
+        s.removeFromTop(1);
+        spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(74));
+        s.removeFromTop(6);
+        noiseView.setBounds(s.removeFromTop(48));
         s.removeFromTop(2);
         spreadRow({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(70));
 
@@ -160,6 +216,7 @@ private:
     OscPanel oscA, oscB;
     Panel sub;
     ShapeView subView, noiseView;
+    SubShapePicker subShape;
     Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
     FilterPanel f1, f2;
     ToggleBtn subDirect, parallel;

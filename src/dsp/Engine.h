@@ -4,6 +4,7 @@
 #include "Envelope.h"
 #include "Filter.h"
 #include "Fx.h"
+#include "SubWave.h"
 #include "WavetableBank.h"
 
 #include <algorithm>
@@ -51,6 +52,7 @@ struct Params
     // Sub y ruido
     float subLevel = 0.7f;  // 0..1
     int subOct = 1;         // 1 = una octava abajo, 2 = dos octavas abajo
+    int subShape = 0;       // 0..7, ver SubWave.h
     float noiseLevel = 0.0f;
     float noiseTone = 0.6f; // 0 oscuro .. 1 blanco
 
@@ -431,7 +433,7 @@ private:
                         sbR = lb * gTabB_ * unisonB_.right();
                     }
                 if (!lvS_.silent())
-                    ss = ls * float(std::sin(2.0 * kPi * subPhase_));
+                    ss = ls * subWave(p_.subShape, subPhase_, inc * subMul_);
                 subPhase_ += inc * subMul_;
                 if (subPhase_ >= 1.0)
                     subPhase_ -= 1.0;

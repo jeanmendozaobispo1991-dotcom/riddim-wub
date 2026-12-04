@@ -24,19 +24,26 @@ struct LfoParams
     float riseMs = 0.0f;
     float delayMs = 0.0f;
     float smooth = 0.0f; // 0..1
+    bool anchor = true;  // con BPM: la fase sigue la posición del DAW (no se reinicia con cada nota)
 };
+
+// Duración de un ciclo en negras (solo con BPM)
+inline double lfoCycleBeats(const LfoParams& p) noexcept
+{
+    static constexpr double den[6] = {1, 2, 4, 8, 16, 32};
+    double beats = 4.0 / den[std::clamp(p.div, 0, 5)];
+    if (p.dot)
+        beats *= 1.5;
+    else if (p.trip)
+        beats *= 2.0 / 3.0;
+    return beats;
+}
 
 inline double lfoHz(const LfoParams& p, double bpm) noexcept
 {
     if (!p.sync)
         return std::clamp(double(p.rateHz), 0.01, 100.0);
-    static constexpr double den[6] = {1, 2, 4, 8, 16, 32};
-    double beats = 4.0 / den[std::clamp(p.div, 0, 5)]; // duración de un ciclo en negras
-    if (p.dot)
-        beats *= 1.5;
-    else if (p.trip)
-        beats *= 2.0 / 3.0;
-    return std::max(bpm, 20.0) / 60.0 / beats;
+    return std::max(bpm, 20.0) / 60.0 / lfoCycleBeats(p);
 }
 
 class Lfo
@@ -57,16 +64,19 @@ public:
     // La forma vive fuera (la edita la interfaz); aquí solo se lee
     void setTable(const std::atomic<float>* t) noexcept { table_ = t; }
 
-    void noteOn(const LfoParams& p) noexcept
+    // anchored: la fase la manda la posición del DAW, así que la nota no la reinicia (solo Rise y Delay)
+    void noteOn(const LfoParams& p, bool anchored = false) noexcept
     {
         if (p.mode == kLfoOff)
             return;
-        phase_ = 0.0;
+        if (!anchored || p.mode == kLfoEnv)
+            phase_ = 0.0;
         elapsed_ = 0.0;
         done_ = false;
     }
 
-    void advance(int n, double bpm, const LfoParams& p) noexcept
+    // ppqStart: posición del DAW en negras al inicio del bloque (negativa si el DAW no está reproduciendo)
+    void advance(int n, double bpm, const LfoParams& p, double ppqStart = -1.0) noexcept
     {
         const double dt = double(n) / sr_;
         elapsed_ += dt;
@@ -74,7 +84,14 @@ public:
         const double delay = double(p.delayMs) * 0.001;
         if (elapsed_ >= delay || p.mode == kLfoOff)
         {
-            if (!done_)
+            if (!done_ && ppqStart >= 0.0 && p.sync && p.anchor && p.mode != kLfoEnv)
+            {
+                // Anclado a la línea de tiempo: la fase es la posición musical dentro del ciclo
+                const double ppq = ppqStart + dt * std::max(bpm, 20.0) / 60.0;
+                const double cyc = ppq / lfoCycleBeats(p);
+                phase_ = cyc - std::floor(cyc);
+            }
+            else if (!done_)
             {
                 phase_ += lfoHz(p, bpm) * dt;
                 if (phase_ >= 1.0)
@@ -145,14 +162,14 @@ struct ModSources
     }
 
     // Avanza n muestras y deja los valores listos en `values`
-    void advance(int n, double bpm, const std::array<LfoParams, 3>& lp) noexcept
+    void advance(int n, double bpm, const std::array<LfoParams, 3>& lp, double ppqStart = -1.0) noexcept
     {
         float e = 0.0f;
         for (int i = 0; i < n; ++i)
             e = env.process();
         for (size_t i = 0; i < 3; ++i)
         {
-            lfo[i].advance(n, bpm, lp[i]);
+            lfo[i].advance(n, bpm, lp[i], ppqStart);
             values[i] = lfo[i].value();
         }
         values[3] = e;

@@ -435,6 +435,16 @@ public:
     enum Kind { SubSine, Noise };
     explicit ShapeView(Kind k, juce::Colour c) : kind_(k), colour_(c) {}
 
+    // El Sub dibuja la forma elegida
+    void bindShape(juce::AudioProcessorValueTreeState& apvts, const juce::String& id)
+    {
+        att_ = std::make_unique<juce::ParameterAttachment>(*apvts.getParameter(id), [this](float v) {
+            shape_ = juce::roundToInt(v);
+            repaint();
+        });
+        att_->sendInitialUpdate();
+    }
+
     void paint(juce::Graphics& g) override
     {
         const auto b = getLocalBounds().toFloat();
@@ -450,7 +460,7 @@ public:
             for (int x = 8; x <= getWidth() - 8; ++x)
             {
                 const float t = float(x - 8) / float(getWidth() - 16);
-                const float y = cy - std::sin(t * juce::MathConstants<float>::twoPi * 1.5f) * a;
+                const float y = cy - rdw::subWave(shape_, std::fmod(double(t) * 1.5, 1.0), 0.0) * a;
                 x == 8 ? p.startNewSubPath(float(x), y) : p.lineTo(float(x), y);
             }
             g.strokePath(p, juce::PathStrokeType(2.0f));
@@ -467,6 +477,8 @@ public:
     }
 
 private:
+    int shape_ = 0;
+    std::unique_ptr<juce::ParameterAttachment> att_;
     Kind kind_;
     juce::Colour colour_;
 };
