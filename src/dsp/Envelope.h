@@ -16,10 +16,10 @@ public:
 
     void setParams(float attackMs, float decayMs, float sustain, float releaseMs) noexcept
     {
-        const double attackSamples = std::max(0.2, double(attackMs)) * 0.001 * sr_;
+        const double attackSamples = std::max(0.8, double(attackMs)) * 0.001 * sr_;
         attackInc_ = float(1.0 / attackSamples);
         decayCoef_ = coefFor(std::max(1.0f, decayMs));
-        releaseCoef_ = coefFor(std::max(1.0f, releaseMs));
+        releaseCoef_ = coefFor(std::max(8.0f, releaseMs));
         sustain_ = std::clamp(sustain, 0.0f, 1.0f);
     }
 
