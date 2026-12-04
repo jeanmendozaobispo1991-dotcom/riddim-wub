@@ -26,6 +26,12 @@ public:
         attach_->sendInitialUpdate();
     }
 
+    void setTooltips(const juce::StringArray& t)
+    {
+        for (int i = 0; i < buttons_.size() && i < t.size(); ++i)
+            buttons_[i]->setTooltip(t[i]);
+    }
+
     void resized() override
     {
         auto r = getLocalBounds();
@@ -605,6 +611,9 @@ public:
         shape_.setScope(!compact);
         addAndMakeVisible(shape_);
         addAndMakeVisible(mode_);
+        mode_.setTooltips({U("TRIG: el LFO gira sin parar y, con ANCH apagado, se reinicia al pulsar cada tecla"),
+                           U("ENV: el LFO se dispara al pulsar una tecla, da UN solo ciclo y se queda en el final (como una envolvente, igual que el modo Env de Serum)"),
+                           U("OFF: el LFO gira libre y no se reinicia nunca")});
         addAndMakeVisible(sync_);
         addAndMakeVisible(dot_);
         addAndMakeVisible(trip_);

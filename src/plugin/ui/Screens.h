@@ -159,7 +159,7 @@ public:
           noiseView(ShapeView::Noise, col::grey), subShape(p.apvts, col::cyan), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
           kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey),
           f1(p, "flt1", "FILTRO 1", col::teal), f2(p, "flt2", "FILTRO 2", col::pink),
-          subDirect(p.apvts, "sub_direct", "SUB DIRECTO"), parallel(p.apvts, "flt_parallel", "PARALELO")
+          subDirect(p.apvts, "sub_direct", "SUB DIRECTO"), subDry(p.apvts, "sub_dry", "LIMPIO"), parallel(p.apvts, "flt_parallel", "PARALELO")
     {
         auto& apvts = p.apvts;
         addAndMakeVisible(oscA);
@@ -167,6 +167,8 @@ public:
         addAndMakeVisible(sub);
         sub.addAndMakeVisible(subView);
         sub.addAndMakeVisible(subShape);
+        sub.addAndMakeVisible(subDry);
+        subDry.setTooltip(U("Sub limpio: el Sub no pasa por filtros, distorsión, OTT ni ningún efecto; sale tal cual se sintetiza"));
         subView.bindShape(apvts, "sub_shape");
         sub.addAndMakeVisible(noiseView);
         kSubLevel.attach(apvts, "sub_level", pct);
@@ -195,7 +197,12 @@ public:
         auto s = sub.inner();
         subView.setBounds(s.removeFromTop(50));
         s.removeFromTop(3);
-        subShape.setBounds(s.removeFromTop(22));
+        {
+            auto row = s.removeFromTop(22);
+            subDry.setBounds(row.removeFromRight(64));
+            row.removeFromRight(3);
+            subShape.setBounds(row);
+        }
         s.removeFromTop(1);
         spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(74));
         s.removeFromTop(6);
@@ -219,7 +226,7 @@ private:
     SubShapePicker subShape;
     Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
     FilterPanel f1, f2;
-    ToggleBtn subDirect, parallel;
+    ToggleBtn subDirect, subDry, parallel;
 };
 
 // ---------------------------------------------------------------- Pantalla MOD

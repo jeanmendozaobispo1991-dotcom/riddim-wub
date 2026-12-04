@@ -178,6 +178,7 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     flt(p.f2, pid::flt2_on);
     p.parallel = v[pid::flt_parallel] > 0.5f;
     p.subDirect = v[pid::sub_direct] > 0.5f;
+    p.subDry = v[pid::sub_dry] > 0.5f;
     p.attackMs = v[pid::amp_attack_ms];
     p.decayMs = v[pid::amp_decay_ms];
     p.sustain = v[pid::amp_sustain];

@@ -918,6 +918,51 @@ static void testSubShapes()
     }
 }
 
+static void testSubDry()
+{
+    std::printf("Sub limpio\n");
+    const auto run = [](bool dry, bool fxOn, std::vector<float>& out) {
+        rdw::Params p;
+        p.oscLevel = 0.0f; // solo Sub
+        p.subLevel = 0.8f;
+        p.subDry = dry;
+        p.f1.on = true;
+        p.f1.cutoff = 300.0f;
+        rdw::FxRack fx;
+        fx.prepare(48000.0);
+        rdw::FxParams fp;
+        fp.dist.on = fxOn;
+        fp.dist.drive = 1.0f;
+        fp.dist.mode = 2;
+        fp.ott.on = fxOn;
+        fx.setParams(fp);
+        rdw::MonoSynth s;
+        s.prepare(48000.0);
+        s.setFx(&fx);
+        s.setParams(p);
+        s.noteOn(36, 1.0f);
+        std::vector<float> r(24000);
+        out.assign(24000, 0.0f);
+        for (int b = 0; b < 4; ++b) // tanda de calentamiento
+            s.renderStereo(out.data(), r.data(), 24000);
+    };
+    std::vector<float> a, b, c;
+    run(true, false, a);
+    run(true, true, b);
+    run(false, true, c);
+    double dab = 0, dac = 0, e = 0;
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        dab += std::pow(double(a[i]) - b[i], 2.0);
+        dac += std::pow(double(a[i]) - c[i], 2.0);
+        e += double(a[i]) * a[i];
+    }
+    std::printf("  diferencia con efectos: limpio %.5f, normal %.5f (energía %.3f)\n", dab, dac, e);
+    CHECK(e > 1.0, "el Sub suena");
+    CHECK(dab < 1e-6 * e, "con Sub limpio los efectos no lo tocan");
+    CHECK(dac > 0.05 * e, "sin Sub limpio los efectos sí lo cambian");
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1102,6 +1147,7 @@ int main()
     testFx();
     testOtt();
     testSubShapes();
+    testSubDry();
     testLfoAnchor();
     testStereoUnison();
     testWarp();

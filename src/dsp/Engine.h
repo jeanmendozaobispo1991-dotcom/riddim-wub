@@ -64,6 +64,7 @@ struct Params
     FilterParams f1, f2;
     bool parallel = false;
     bool subDirect = false;
+    bool subDry = false; // el Sub no pasa ni por los filtros ni por los efectos (sale limpio al final)
 
     float attackMs = 0.0f;
     float decayMs = 120.0f;
@@ -395,6 +396,7 @@ private:
         constexpr float kMixScale = 0.48f; // +4 dB sobre antes; el limitador de salida protege los picos
         const bool voice = env_.isActive();
         const bool fxLive = fx_ && !fx_->idle();
+        bool subHeld = false;
 
         if (!voice && !fxLive)
         {
@@ -405,7 +407,8 @@ private:
 
         if (voice)
         {
-            const bool sep = p_.subDirect && (p_.f1.on || p_.f2.on);
+            const bool sep = p_.subDry || (p_.subDirect && (p_.f1.on || p_.f2.on));
+            subHeld = p_.subDry;
             for (int i = 0; i < n; ++i)
             {
                 curSemi_ += (targetSemi_ - curSemi_) * glideCoef_;
@@ -494,8 +497,8 @@ private:
             }
             for (int i = 0; i < n; ++i)
             {
-                left[i] = mainL_[size_t(i)] + subL_[size_t(i)];
-                right[i] = mainR_[size_t(i)] + subR_[size_t(i)];
+                left[i] = mainL_[size_t(i)] + (p_.subDry ? 0.0f : subL_[size_t(i)]);
+                right[i] = mainR_[size_t(i)] + (p_.subDry ? 0.0f : subR_[size_t(i)]);
             }
         }
         else
@@ -506,6 +509,12 @@ private:
 
         if (fx_)
             fx_->process(left, right, n);
+        if (subHeld)
+            for (int i = 0; i < n; ++i)
+            {
+                left[i] += subL_[size_t(i)];
+                right[i] += subR_[size_t(i)];
+            }
 
         // Master, filtro de continua y protección final
         for (int i = 0; i < n; ++i)
