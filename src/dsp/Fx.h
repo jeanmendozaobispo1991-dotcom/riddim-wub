@@ -292,7 +292,7 @@ public:
         const float td = thresholdDb(thresh);
         const float sd = 1.0f - 1.0f / (1.0f + 65.0f * std::clamp(down, 0.0f, 1.0f)); // razón 1:1 .. 66:1
         const float su = 0.75f * std::clamp(up, 0.0f, 1.0f);                           // razón 1:1 .. 4:1
-        constexpr float knee = 6.0f;
+        static constexpr float knee = 6.0f;
         const auto soft = [](float x) { // x positivo: dB pasados del umbral, con rodilla suave
             return x > knee * 0.5f ? x : (x > -knee * 0.5f ? (x + knee * 0.5f) * (x + knee * 0.5f) / (2.0f * knee) : 0.0f);
         };
