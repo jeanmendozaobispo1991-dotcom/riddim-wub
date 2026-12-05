@@ -109,9 +109,24 @@ public:
             const auto value = s.getTextFromValue(s.getValue());
             const int lw = juce::roundToInt(g.getCurrentFont().getStringWidthFloat(label));
             auto area = b.toNearestInt();
+            if (bool(s.getProperties().getWithDefault("stepper", false)))
+                area.reduce(10, 0);
             g.drawText(label, area.removeFromLeft(area.getWidth() / 2 + lw / 2 - 2), juce::Justification::centredRight);
             g.setColour(en ? col::text : col::dim.withAlpha(0.5f));
             g.drawText(value, area, juce::Justification::centredLeft);
+            if (en && bool(s.getProperties().getWithDefault("stepper", false)))
+            {
+                // Flechas ◀ ▶ para subir y bajar de uno en uno
+                const float cy = b.getCentreY();
+                const bool atMin = s.getValue() <= s.getMinimum() + 1.0e-6, atMax = s.getValue() >= s.getMaximum() - 1.0e-6;
+                juce::Path l, r;
+                l.addTriangle(b.getX() + 6.0f, cy, b.getX() + 12.0f, cy - 4.0f, b.getX() + 12.0f, cy + 4.0f);
+                r.addTriangle(b.getRight() - 6.0f, cy, b.getRight() - 12.0f, cy - 4.0f, b.getRight() - 12.0f, cy + 4.0f);
+                g.setColour(atMin ? col::dim.withAlpha(0.25f) : col::dim);
+                g.fillPath(l);
+                g.setColour(atMax ? col::dim.withAlpha(0.25f) : col::dim);
+                g.fillPath(r);
+            }
         }
         else if (style == juce::Slider::LinearHorizontal)
         {

@@ -81,7 +81,7 @@ class Knob : public juce::Component,
 public:
     Knob(juce::String name, juce::Colour colour = col::teal) : name_(std::move(name))
     {
-        slider_.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+        slider_.setSliderStyle(juce::Slider::RotaryVerticalDrag); // arriba sube, abajo baja (sin mezclar ejes)
         slider_.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         slider_.setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         slider_.setColour(juce::Slider::rotarySliderFillColourId, colour);
@@ -114,6 +114,13 @@ public:
     {
         attachment_ = std::make_unique<APVTS::SliderAttachment>(apvts, id, slider_);
         slider_.textFromValueFunction = std::move(fmt); // después: el attachment pone su propio texto
+        // Opciones discretas (Modo, Tipo, Tiempo...): flechas para cambiar de uno en uno y arrastre con pasos cortos
+        {
+            const double iv = slider_.getInterval(), n = slider_.getRange().getLength() / std::max(iv, 1.0e-9);
+            discrete_ = iv >= 1.0 && n <= 24.0;
+            if (discrete_)
+                slider_.setMouseDragSensitivity(juce::jmax(60, int(26.0 * n)));
+        }
         if (auto* p = dynamic_cast<RiddimWubProcessor*>(&apvts.processor))
         {
             const int d = RiddimWubProcessor::indexOf(id);
@@ -149,6 +156,21 @@ public:
 
     void paintOverChildren(juce::Graphics& g) override
     {
+        if (discrete_ && slider_.isEnabled())
+        {
+            // Flechas ◀ ▶ a los lados del valor
+            const auto vb = valueLabel_.getBounds().toFloat();
+            const float cy = vb.getCentreY();
+            const bool atMin = slider_.getValue() <= slider_.getMinimum() + 1.0e-6;
+            const bool atMax = slider_.getValue() >= slider_.getMaximum() - 1.0e-6;
+            juce::Path l, r;
+            l.addTriangle(5.0f, cy, 11.0f, cy - 4.0f, 11.0f, cy + 4.0f);
+            r.addTriangle(float(getWidth()) - 5.0f, cy, float(getWidth()) - 11.0f, cy - 4.0f, float(getWidth()) - 11.0f, cy + 4.0f);
+            g.setColour(atMin ? col::dim.withAlpha(0.25f) : col::dim);
+            g.fillPath(l);
+            g.setColour(atMax ? col::dim.withAlpha(0.25f) : col::dim);
+            g.fillPath(r);
+        }
         if (hover_ || flash_ > 0)
         {
             g.setColour((flash_ > 0 ? col::red : col::teal).withAlpha(0.8f));
@@ -213,6 +235,14 @@ public:
     // Clic derecho: cantidad de cada fuente o quitarla
     void mouseDown(const juce::MouseEvent& e) override
     {
+        // Clic en las flechas junto al valor: cambia de opción de uno en uno
+        if (discrete_ && !e.mods.isPopupMenu() && e.eventComponent == this && e.y >= valueLabel_.getY() - 3)
+        {
+            const double dir = e.x < getWidth() / 2 ? -1.0 : 1.0;
+            slider_.setValue(juce::jlimit(slider_.getMinimum(), slider_.getMaximum(), slider_.getValue() + dir * slider_.getInterval()),
+                             juce::sendNotificationSync);
+            return;
+        }
         if (!e.mods.isPopupMenu() || proc_ == nullptr)
             return;
         juce::PopupMenu menu;
@@ -299,7 +329,7 @@ private:
     std::unique_ptr<APVTS::SliderAttachment> attachment_;
     RiddimWubProcessor* proc_ = nullptr;
     int dest_ = -1;
-    bool hasMods_ = false, hover_ = false;
+    bool hasMods_ = false, hover_ = false, discrete_ = false;
     int flash_ = 0;
 };
 
@@ -312,12 +342,57 @@ public:
         setName(name.toUpperCase());
         setSliderStyle(juce::Slider::LinearBar);
         setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+        setSliderSnapsToMousePosition(false); // el arrastre es relativo: un clic ya no salta de valor
+    }
+
+    // Campos con valores enteros (OCT, SEMI...): flechas ◀ ▶, rueda y arrastre de un paso cada ~12 px
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!stepper_ || e.mods.isPopupMenu() || !isEnabled())
+            return Slider::mouseDown(e);
+        const int w = getWidth();
+        if (e.x < 18 || e.x > w - 18)
+        {
+            step(e.x < 18 ? -1 : 1);
+            dragging_ = false;
+            return;
+        }
+        dragging_ = true;
+        dragStart_ = getValue();
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!stepper_)
+            return Slider::mouseDrag(e);
+        if (dragging_)
+            setValue(juce::jlimit(getMinimum(), getMaximum(), dragStart_ + std::round(double(e.x - e.getMouseDownX()) / 12.0) * getInterval()),
+                     juce::sendNotificationSync);
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (!stepper_)
+            return Slider::mouseUp(e);
+        dragging_ = false;
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        if (!stepper_ || (e.x >= 18 && e.x <= getWidth() - 18))
+            Slider::mouseDoubleClick(e);
+    }
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wd) override
+    {
+        if (!stepper_)
+            return Slider::mouseWheelMove(e, wd);
+        if (wd.deltaY != 0.0f)
+            step(wd.deltaY > 0.0f ? 1 : -1);
     }
 
     void attach(APVTS& apvts, const juce::String& id, std::function<juce::String(double)> fmt)
     {
         attachment_ = std::make_unique<APVTS::SliderAttachment>(apvts, id, *this);
         textFromValueFunction = std::move(fmt); // después: el attachment pone su propio texto
+        stepper_ = getInterval() >= 1.0 && getRange().getLength() <= 40.0;
+        getProperties().set("stepper", stepper_);
         repaint();
     }
 
@@ -329,7 +404,14 @@ public:
     }
 
 private:
+    void step(int dir)
+    {
+        setValue(juce::jlimit(getMinimum(), getMaximum(), getValue() + double(dir) * getInterval()), juce::sendNotificationSync);
+    }
+
     std::unique_ptr<APVTS::SliderAttachment> attachment_;
+    bool stepper_ = false, dragging_ = false;
+    double dragStart_ = 0.0;
 };
 
 // ---------------------------------------------------------------- Vista de la onda (pseudo-3D)
