@@ -361,7 +361,7 @@ static void testPhase2()
     ps.subLevel = 1.0f;
     renderStereoNote(48000.0, 45, 32768, ps, l, r);
     const int s1 = crossings(l);
-    ps.subOct = 2;
+    ps.subOct = -2;
     renderStereoNote(48000.0, 45, 32768, ps, l, r);
     CHECK(std::abs(crossings(l) * 2 - s1) <= 2, "Sub -2 octavas va a la mitad que -1 octava");
 
@@ -1085,6 +1085,33 @@ static void testFm()
     CHECK(f0 && f3 && f10, "la FM es finita incluso al maximo");
 }
 
+static void testMixVolume()
+{
+    std::printf("Volumen de salida por fuente\n");
+    const auto peak = [](float volA, float volS) {
+        rdw::Params p;
+        p.oscLevel = 0.8f;
+        p.subLevel = 0.8f;
+        p.vol[0] = volA;
+        p.vol[2] = volS;
+        rdw::MonoSynth s;
+        s.prepare(48000.0, p);
+        s.setParams(p);
+        s.noteOn(48, 1.0f);
+        std::vector<float> l(24000), r(24000);
+        s.renderStereo(l.data(), r.data(), 24000);
+        float pk = 0.0f;
+        for (size_t i = 12000; i < l.size(); ++i)
+            pk = std::max(pk, std::abs(l[i]));
+        return pk;
+    };
+    const float full = peak(1.0f, 1.0f), half = peak(0.5f, 0.5f), none = peak(0.0f, 0.0f);
+    std::printf("  pico: 1.0 -> %.3f, 0.5 -> %.3f, 0 -> %.5f\n", full, half, none);
+    CHECK(full > 0.1f, "suena con volumen 1");
+    CHECK(half < full * 0.6f && half > full * 0.4f, "volumen 0.5 baja el nivel a la mitad");
+    CHECK(none < 1.0e-4f, "volumen 0 silencia las fuentes");
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1272,6 +1299,7 @@ int main()
     testSubDry();
     testSubBass();
     testFm();
+    testMixVolume();
     testLfoAnchor();
     testLfoRetrigSmooth();
     testStereoUnison();

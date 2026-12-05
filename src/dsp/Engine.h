@@ -53,7 +53,7 @@ struct Params
 
     // Sub y ruido
     float subLevel = 0.7f;  // 0..1
-    int subOct = 1;         // 1 = una octava abajo, 2 = dos octavas abajo
+    int subOct = -1;        // desplazamiento en octavas respecto a la nota: -1 = una abajo, +1 = una arriba (-5..+3)
     int subShape = 0;       // 0..7, ver SubWave.h
     float noiseLevel = 0.0f;
     float noiseTone = 0.6f; // 0 oscuro .. 1 blanco
@@ -61,6 +61,7 @@ struct Params
     // Mezclador: orden A, B, Sub, Ruido
     std::array<float, 4> pan{{0.0f, 0.0f, 0.0f, 0.0f}}; // -1 izquierda .. 1 derecha
     std::array<bool, 4> mute{{false, false, false, false}};
+    std::array<float, 4> vol{{1.0f, 1.0f, 1.0f, 1.0f}}; // volumen de salida de A, B, Sub y Ruido (lineal)
 
     // Filtros: en serie o en paralelo. El Sub puede saltarse los filtros
     FilterParams f1, f2;
@@ -275,6 +276,8 @@ public:
             sm->prepare(sr_);
         for (auto& sm : pan_)
             sm.prepare(sr_);
+        for (auto& sm : vol_)
+            sm.prepare(sr_);
         setParams(p_);
         master_.snap(p_.master);
         posA_.snap(p_.oscPos);
@@ -291,6 +294,8 @@ public:
         lvN_.snap(target(3, p_.noiseLevel));
         for (size_t i = 0; i < 4; ++i)
             pan_[i].snap(p_.pan[i]);
+        for (size_t i = 0; i < 4; ++i)
+            vol_[i].snap(p_.vol[i]);
         filt1_.prepare(sr_);
         filt2_.prepare(sr_);
         filt1_.setParams(p_.f1);
@@ -323,13 +328,15 @@ public:
         lvN_.setTarget(target(3, p.noiseLevel));
         for (size_t i = 0; i < 4; ++i)
             pan_[i].setTarget(std::clamp(p.pan[i], -1.0f, 1.0f));
+        for (size_t i = 0; i < 4; ++i)
+            vol_[i].setTarget(std::clamp(p.vol[i], 0.0f, 2.0f));
         filt1_.setParams(p.f1);
         filt2_.setParams(p.f2);
         unisonA_.setConfig(p.voices, p.detune, p.blend, p.spreadA);
         unisonB_.setConfig(p.bVoices, p.bDetune, p.bBlend, p.spreadB);
         tuneA_ = tuneRatio(p.tuneA);
         tuneB_ = tuneRatio(p.tuneB);
-        subMul_ = (p.subOct >= 2) ? 0.25 : 0.5;
+        subMul_ = std::pow(2.0, double(std::clamp(p.subOct, -5, 3)));
         subBass_.setParams(p.subBass);
         // Tono del ruido: filtro de un polo, de 200 Hz (oscuro) a todo el espectro (blanco)
         const double fc = 200.0 * std::pow(100.0, double(std::clamp(p.noiseTone, 0.0f, 1.0f)));
@@ -463,10 +470,10 @@ private:
                     prevRawA_ = rawA;
                 }
                 if (!lvS_.silent())
-                    ss = ls * subWave(p_.subShape, subPhase_, inc * subMul_);
+                    ss = ls * subWave(p_.subShape, subPhase_, std::min(inc * subMul_, 0.45));
                 if (p_.subBass.on || !lvS_.silent())
                     ss = subBass_.process(ss);
-                subPhase_ += inc * subMul_;
+                subPhase_ += std::min(inc * subMul_, 0.45);
                 if (subPhase_ >= 1.0)
                     subPhase_ -= 1.0;
                 if (!lvN_.silent())
@@ -480,8 +487,9 @@ private:
                 for (size_t k = 0; k < 4; ++k)
                 {
                     const float pn = pan_[k].next();
-                    const float gl = src[k] * (1.0f - std::max(0.0f, pn)); // pan de balance: el centro no cambia el nivel
-                    const float gr = srcR[k] * (1.0f - std::max(0.0f, -pn));
+                    const float vk = vol_[k].next();
+                    const float gl = src[k] * vk * (1.0f - std::max(0.0f, pn)); // pan de balance: el centro no cambia el nivel
+                    const float gr = srcR[k] * vk * (1.0f - std::max(0.0f, -pn));
                     if (sep && k == 2)
                     {
                         sl += gl;
@@ -628,7 +636,7 @@ private:
     Adsr env_;
     Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_, fmA_, fmB_;
     float prevRawA_ = 0.0f; // salida de A en la muestra anterior (modulante de B)
-    std::array<Smoother, 4> pan_;
+    std::array<Smoother, 4> pan_, vol_;
     Params p_;
     Rng rng_;
 

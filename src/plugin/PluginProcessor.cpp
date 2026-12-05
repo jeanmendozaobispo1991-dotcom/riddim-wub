@@ -158,7 +158,7 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.bBlend = v[pid::oscB_blend];
     p.tuneB = {I(pid::oscB_oct), I(pid::oscB_semi), v[pid::oscB_fine], v[pid::oscB_phase], v[pid::oscB_rand]};
     p.subLevel = v[pid::sub_level];
-    p.subOct = I(pid::sub_oct);
+    p.subOct = I(pid::sub_octave); // desplazamiento en octavas respecto a la nota (-5..+3)
     p.subShape = I(pid::sub_shape);
     p.noiseLevel = v[pid::noise_level];
     p.noiseTone = v[pid::noise_tone];
@@ -166,6 +166,8 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     {
         p.pan[size_t(k)] = v[pid::mix_pan_a + k];
         p.mute[size_t(k)] = v[pid::mix_mute_a + k] > 0.5f;
+        const float vd = v[pid::mix_vol_a + k]; // volumen de salida de cada fuente (aparte del Nivel, que se automatiza/modula)
+        p.vol[size_t(k)] = vd <= -59.9f ? 0.0f : std::pow(10.0f, vd / 20.0f);
     }
     const auto flt = [&](rdw::FilterParams& o, int b) {
         o.on = v[b] > 0.5f;

@@ -11,15 +11,19 @@ class MixStrip : public juce::Component
 {
 public:
     MixStrip(APVTS& apvts, const juce::String& name, juce::Colour colour, const juce::String& levelId,
-             const juce::String& panId, const juce::String& muteId)
-        : name_(name), colour_(colour), level("Nivel", colour), pan("Pan", colour), mute(apvts, muteId, "MUTE")
+             const juce::String& panId, const juce::String& muteId, const juce::String& volId)
+        : name_(name), colour_(colour), level("Nivel", colour), pan("Pan", colour), vol("Volumen", colour), mute(apvts, muteId, "MUTE")
     {
         level.attach(apvts, levelId, pct);
         pan.attach(apvts, panId, [](double v) {
             const int p = juce::roundToInt(v * 100.0);
             return p == 0 ? juce::String("C") : (p < 0 ? "L" + juce::String(-p) : "R" + juce::String(p));
         });
+        vol.attach(apvts, volId, [](double v) { return v <= -59.9 ? juce::String("-inf") : (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; });
+        vol.slider().setDoubleClickReturnValue(true, 0.0);
+        vol.slider().setTooltip(U("Volumen de salida de esta fuente. Es independiente de Nivel, que es el que puedes automatizar o modular"));
         mute.getProperties().set("mute", true);
+        addAndMakeVisible(vol);
         addAndMakeVisible(level);
         addAndMakeVisible(pan);
         addAndMakeVisible(mute);
@@ -43,8 +47,10 @@ public:
     {
         auto r = getLocalBounds().reduced(12, 8).withTrimmedTop(32);
         auto knobs = r.removeFromTop(80);
-        level.setBounds(knobs.removeFromLeft(knobs.getWidth() / 2));
-        pan.setBounds(knobs);
+        const int kw = knobs.getWidth() / 3;
+        level.setBounds(knobs.removeFromLeft(kw));
+        pan.setBounds(knobs.removeFromLeft(kw));
+        vol.setBounds(knobs);
         r.removeFromTop(10);
         mute.setBounds(r.removeFromTop(28));
     }
@@ -52,7 +58,7 @@ public:
 private:
     juce::String name_;
     juce::Colour colour_;
-    Knob level, pan;
+    Knob level, pan, vol;
     ToggleBtn mute;
 };
 
@@ -60,10 +66,10 @@ class MixPage : public juce::Component
 {
 public:
     explicit MixPage(RiddimWubProcessor& p)
-        : mixer(U("MEZCLA (antes de los filtros)"), col::teal), a(p.apvts, "OSC A", col::teal, "oscA_level", "mix_pan_a", "mix_mute_a"),
-          b(p.apvts, "OSC B", col::pink, "oscB_level", "mix_pan_b", "mix_mute_b"),
-          s(p.apvts, "SUB", col::cyan, "sub_level", "mix_pan_sub", "mix_mute_sub"),
-          n(p.apvts, "RUIDO", col::grey, "noise_level", "mix_pan_noise", "mix_mute_noise"),
+        : mixer(U("MEZCLA (antes de los filtros)"), col::teal), a(p.apvts, "OSC A", col::teal, "oscA_level", "mix_pan_a", "mix_mute_a", "mix_vol_a"),
+          b(p.apvts, "OSC B", col::pink, "oscB_level", "mix_pan_b", "mix_mute_b", "mix_vol_b"),
+          s(p.apvts, "SUB", col::cyan, "sub_level", "mix_pan_sub", "mix_mute_sub", "mix_vol_sub"),
+          n(p.apvts, "RUIDO", col::grey, "noise_level", "mix_pan_noise", "mix_mute_noise", "mix_vol_noise"),
           monitor(U("MONITOR DE SALIDA"), col::pink), view(p)
     {
         addAndMakeVisible(mixer);
@@ -184,8 +190,11 @@ public:
         subDry.setTooltip(U("Sub limpio: el Sub no pasa por filtros, distorsión, OTT ni ningún efecto; sale tal cual se sintetiza"));
         subView.bindShape(apvts, "sub_shape");
         kSubLevel.attach(apvts, "sub_level", pct);
-        kSubOct.attach(apvts, "sub_oct", [](double v) { return juce::String("-") + juce::String(juce::roundToInt(v)) + " oct"; });
-        kSubOct.slider().setDoubleClickReturnValue(true, 1.0);
+        kSubOct.attach(apvts, "sub_octave", [](double v) {
+            const int o = juce::roundToInt(v);
+            return o == 0 ? juce::String("0 oct") : (o > 0 ? juce::String("+") : juce::String()) + juce::String(o) + " oct";
+        });
+        kSubOct.slider().setDoubleClickReturnValue(true, -1.0);
         kNoiseLevel.attach(apvts, "noise_level", pct);
         kNoiseTone.attach(apvts, "noise_tone", pct);
         for (auto* k : {&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone})

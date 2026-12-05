@@ -167,4 +167,9 @@
     X(sub_rb_orig, "Sub RBass Original", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
     X(sub_rb_gain, "Sub RBass Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
     X(oscA_fm, "Osc A FM (desde B)", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", true) \
-    X(oscB_fm, "Osc B FM (desde A)", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", true)
+    X(oscB_fm, "Osc B FM (desde A)", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", true) \
+    X(mix_vol_a, "Osc A Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
+    X(mix_vol_b, "Osc B Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
+    X(mix_vol_sub, "Sub Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
+    X(mix_vol_noise, "Ruido Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
+    X(sub_octave, "Sub Octava (desplazamiento)", 'I', -5.0f, 3.0f, -1.0f, 1.0f, 1.0f, "", false)
