@@ -139,8 +139,8 @@
     X(fx_reverb_size, "Reverb Tamaño", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
     X(fx_reverb_damp, "Reverb Damp", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
     X(fx_reverb_mix, "Reverb Mezcla", 'F', 0.0f, 1.0f, 0.25f, 1.0f, 0.0f, "", true) \
-    X(oscA_table, "Osc A Tabla", 'I', 0.0f, 15.0f, 0.0f, 1.0f, 1.0f, "", false) \
-    X(oscB_table, "Osc B Tabla", 'I', 0.0f, 15.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(oscA_table, "Osc A Tabla", 'I', 0.0f, 27.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(oscB_table, "Osc B Tabla", 'I', 0.0f, 27.0f, 0.0f, 1.0f, 1.0f, "", false) \
     X(fx_ott_up, "OTT Up", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
     X(fx_ott_down, "OTT Down", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
     X(fx_ott_out, "OTT Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.0f, "", true) \
@@ -160,4 +160,9 @@
     X(lfo1_phase, "LFO 1 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false) \
     X(lfo2_phase, "LFO 2 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false) \
     X(lfo3_phase, "LFO 3 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false) \
-    X(sub_dry, "Sub limpio", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false)
+    X(sub_dry, "Sub limpio", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(sub_rb_on, "Sub RBass", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(sub_rb_freq, "Sub RBass Freq", 'F', 30.0f, 200.0f, 60.0f, 0.5f, 1.0f, " Hz", false) \
+    X(sub_rb_int, "Sub RBass Intensidad", 'F', -24.0f, 12.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
+    X(sub_rb_orig, "Sub RBass Original", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
+    X(sub_rb_gain, "Sub RBass Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.1f, " dB", false)

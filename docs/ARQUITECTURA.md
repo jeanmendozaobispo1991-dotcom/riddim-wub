@@ -165,3 +165,8 @@ Movido: el oversampling y el fold llegan con las primeras etapas no lineales (fa
 - LFO: los tres arrancan con forma de triángulo (como el LFO inicial de Vital) y un LFO o fuente sin destinos no se anima (ni el visor ni la barra de la ficha); `sourceUsed(src)` en el procesador.
 - LFO anclado (botón ANCH, `lfoN_anchor`, por defecto activo): con BPM y el DAW reproduciendo, la fase del LFO es la posición musical (ppq / duración del ciclo) y las notas no la reinician; sin DAW parado se comporta como antes (reinicio con cada nota). Medido: el periodo del LFO ya era exacto (0.21427 s para 1/8 a 140 BPM); el desajuste venía de reiniciar la fase con notas fuera de rejilla.
 - Sub con 8 formas (`sub_shape`, `SubWave.h`): seno, triángulo, sierra, cuadrada, pulso 25 %, medio seno, cuadrada suave, seno + octava (polyBLEP en las que tienen saltos).
+
+## Tablas de onda 16-27 y RBass del Sub
+
+- **Tablas 16-27** (sync duro, sync cuadrada, triángulo plegado, saw saturada, saw torcida, escalera, doble pulso, ring mod, FM 1:2, triángulo asimétrico, seno torcido, saw FM): a diferencia de las 0-15, que se definen por armónicos, se definen como forma de onda real (`WavetableBank::wave`), se muestrean a 16384 puntos y una FFT las pasa a armónicos para construir los mipmaps.
+- **RBass del Sub** (`src/dsp/SubBass.h`): idea del RBass/MaxxBass de Waves (fundamental perdida). Cruce LR4 en Freq; de la zona baja se generan armónicos con tanh + valor absoluto normalizados por la envolvente; se filtran por encima de Freq y se suman con Intensidad. Original mantiene o quita el grave original; Salida es la ganancia final con limitación suave. Va justo después de la forma del Sub, así que también actúa con SUB LIMPIO.

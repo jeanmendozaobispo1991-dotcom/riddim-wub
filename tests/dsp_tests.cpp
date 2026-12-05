@@ -963,6 +963,55 @@ static void testSubDry()
     CHECK(dac > 0.05 * e, "sin Sub limpio los efectos sí lo cambian");
 }
 
+static void testSubBass()
+{
+    std::printf("RBass del Sub\n");
+    const double sr = 48000.0;
+    // energia en una frecuencia (DFT directa)
+    const auto mag = [&](const std::vector<float>& v, double f) {
+        double re = 0, im = 0;
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            const double ph = 2.0 * rdw::kPi * f * double(i) / sr;
+            re += v[i] * std::cos(ph);
+            im += v[i] * std::sin(ph);
+        }
+        return 2.0 * std::sqrt(re * re + im * im) / double(v.size());
+    };
+    const auto run = [&](bool on, bool orig, float intDb) {
+        rdw::SubBass sb;
+        sb.prepare(sr);
+        rdw::SubBassParams p;
+        p.on = on;
+        p.original = orig;
+        p.freqHz = 80.0f;
+        p.intensityDb = intDb;
+        sb.setParams(p);
+        std::vector<float> out(48000);
+        for (size_t i = 0; i < out.size(); ++i)
+            out[i] = sb.process(0.5f * float(std::sin(2.0 * rdw::kPi * 40.0 * double(i) / sr)));
+        return std::vector<float>(out.begin() + 24000, out.end()); // despues del arranque
+    };
+    const auto off = run(false, true, 0.0f), withOrig = run(true, true, 0.0f), noOrig = run(true, false, 0.0f);
+    const double f1off = mag(off, 40.0), h2off = mag(off, 80.0) + mag(off, 120.0);
+    const double f1on = mag(withOrig, 40.0), h2on = mag(withOrig, 80.0) + mag(withOrig, 120.0);
+    const double f1no = mag(noOrig, 40.0), h2no = mag(noOrig, 80.0) + mag(noOrig, 120.0);
+    std::printf("  apagado: f0 %.3f, armonicos %.4f | con original: f0 %.3f, armonicos %.3f | sin original: f0 %.3f, armonicos %.3f\n", f1off, h2off, f1on, h2on, f1no, h2no);
+    bool finite = true;
+    float pk = 0;
+    for (float v : run(true, true, 12.0f))
+    {
+        finite = finite && std::isfinite(v);
+        pk = std::max(pk, std::abs(v));
+    }
+    CHECK(f1off > 0.45 && h2off < 0.01, "apagado: el Sub pasa limpio");
+    CHECK(h2on > 0.1, "encendido: aparecen armonicos (80 y 120 Hz) de un seno de 40 Hz");
+    CHECK(std::abs(f1on - f1off) < 0.1, "con Original la fundamental se conserva");
+    CHECK(f1no < 0.25 * f1off, "sin Original la fundamental baja mucho");
+    CHECK(h2no > 0.1, "sin Original los armonicos siguen");
+    CHECK(finite && pk < 1.0f, "la salida es finita y no pasa de 0 dBFS ni con +12 dB");
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1148,6 +1197,7 @@ int main()
     testOtt();
     testSubShapes();
     testSubDry();
+    testSubBass();
     testLfoAnchor();
     testStereoUnison();
     testWarp();

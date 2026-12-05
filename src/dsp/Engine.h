@@ -5,6 +5,7 @@
 #include "Filter.h"
 #include "Fx.h"
 #include "SubWave.h"
+#include "SubBass.h"
 #include "WavetableBank.h"
 
 #include <algorithm>
@@ -64,6 +65,7 @@ struct Params
     FilterParams f1, f2;
     bool parallel = false;
     bool subDirect = false;
+    SubBassParams subBass; // realce de graves del Sub (tipo RBass)
     bool subDry = false; // el Sub no pasa ni por los filtros ni por los efectos (sale limpio al final)
 
     float attackMs = 0.0f;
@@ -259,6 +261,7 @@ public:
         tabB_ = p_.tableB;
         gTabA_ = gTabB_ = 1.0f;
         env_.prepare(sr_);
+        subBass_.prepare(sr_);
         for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_})
             sm->prepare(sr_);
         for (auto& sm : pan_)
@@ -314,6 +317,7 @@ public:
         tuneA_ = tuneRatio(p.tuneA);
         tuneB_ = tuneRatio(p.tuneB);
         subMul_ = (p.subOct >= 2) ? 0.25 : 0.5;
+        subBass_.setParams(p.subBass);
         // Tono del ruido: filtro de un polo, de 200 Hz (oscuro) a todo el espectro (blanco)
         const double fc = 200.0 * std::pow(100.0, double(std::clamp(p.noiseTone, 0.0f, 1.0f)));
         noiseCoef_ = (p.noiseTone >= 0.999f) ? 1.0f : float(1.0 - std::exp(-2.0 * kPi * fc * invSr_));
@@ -348,6 +352,7 @@ public:
             }
             resetOscs();
             subPhase_ = 0.0;
+            subBass_.reset();
             env_.gateOn();
         }
     }
@@ -437,6 +442,8 @@ private:
                     }
                 if (!lvS_.silent())
                     ss = ls * subWave(p_.subShape, subPhase_, inc * subMul_);
+                if (p_.subBass.on || !lvS_.silent())
+                    ss = subBass_.process(ss);
                 subPhase_ += inc * subMul_;
                 if (subPhase_ >= 1.0)
                     subPhase_ -= 1.0;
@@ -606,6 +613,7 @@ private:
     double curSemi_ = 60.0, targetSemi_ = 60.0, glideCoef_ = 1.0;
     double tuneA_ = 1.0, tuneB_ = 1.0, subMul_ = 0.5;
     double subPhase_ = 0.0;
+    SubBass subBass_;
     float noiseLp_ = 0.0f, noiseCoef_ = 1.0f, noiseGain_ = 1.0f;
     float velGain_ = 1.0f;
     float dcXl_ = 0.0f, dcYl_ = 0.0f, dcXr_ = 0.0f, dcYr_ = 0.0f;

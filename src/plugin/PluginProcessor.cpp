@@ -179,6 +179,11 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.parallel = v[pid::flt_parallel] > 0.5f;
     p.subDirect = v[pid::sub_direct] > 0.5f;
     p.subDry = v[pid::sub_dry] > 0.5f;
+    p.subBass.on = v[pid::sub_rb_on] > 0.5f;
+    p.subBass.freqHz = v[pid::sub_rb_freq];
+    p.subBass.intensityDb = v[pid::sub_rb_int];
+    p.subBass.original = v[pid::sub_rb_orig] > 0.5f;
+    p.subBass.gainDb = v[pid::sub_rb_gain];
     p.attackMs = v[pid::amp_attack_ms];
     p.decayMs = v[pid::amp_decay_ms];
     p.sustain = v[pid::amp_sustain];

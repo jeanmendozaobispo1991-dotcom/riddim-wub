@@ -20,14 +20,17 @@ public:
     static constexpr int kFrames = 16;   // cuadros (de saw limpia a growl)
     static constexpr int kMips = 10;     // armónicos: 512, 256, ... 1
     static constexpr int kMaxHarm = 512; // armónicos en el mipmap 0
-    static constexpr int kTables = 16;   // tablas distintas que se pueden elegir
+    static constexpr int kTables = 28;   // tablas distintas que se pueden elegir (0-15 por armónicos, 16-27 por forma de onda)
+    static constexpr int kFirstWaveTable = 16;
 
     WavetableBank() { build(); }
 
     static const char* tableName(int t)
     {
         static const char* n[kTables] = {"Saw \xe2\x86\x92 Growl", "Saw \xe2\x86\x92 Square", "Vocal A-E-I-O-U", "Metal", "Pulso PWM", "Screech", "Fold", "Sine \xe2\x86\x92 Saw",
-                                       "Basico Sin-Tri-Saw-Sqr", "Peine (comb)", "FM 1:1", "Filtro resonante", "Clarinete (impar-par)", "Growl doble formante", "Aleatoria", "Organo"};
+                                       "Basico Sin-Tri-Saw-Sqr", "Peine (comb)", "FM 1:1", "Filtro resonante", "Clarinete (impar-par)", "Growl doble formante", "Aleatoria", "Organo",
+                                       "Sync duro (saw)", "Sync cuadrada", "Fold triangulo", "Saw saturada", "Saw torcida (warp)", "Escalera (bitcrush)",
+                                       "Doble pulso", "Ring mod", "FM 1:2", "Triangulo asimetrico", "Seno torcido", "Saw FM (growl)"};
         return n[std::clamp(t, 0, kTables - 1)];
     }
 
@@ -60,6 +63,51 @@ private:
         if (tab == 4)
             return 1.5707963267948966 - 3.14159265358979323846 * double(h) * (0.5 - 0.47 * m);
         return 0.0;
+    }
+
+    // Tablas 16-27: se definen como forma de onda real (x de 0 a 1) y se pasan a armónicos con una FFT
+    static double wave(int tab, double m, double x)
+    {
+        const double pi = 3.14159265358979323846;
+        const auto fr = [](double v) { return v - std::floor(v); };
+        const auto saw = [&](double v) { return 2.0 * fr(v) - 1.0; };
+        const auto tri = [&](double v) { return 4.0 * std::abs(fr(v - 0.25) - 0.5) - 1.0; };
+        switch (tab)
+        {
+        case 16: return saw(x * (1.0 + 8.0 * m));                                   // sync duro: el esclavo sube de 1x a 9x
+        case 17: return fr(x * (1.0 + 6.0 * m)) < 0.5 ? 1.0 : -1.0;                 // sync sobre cuadrada
+        case 18: return std::sin(0.5 * pi * (1.0 + 8.0 * m) * tri(x));              // triangulo plegado
+        case 19:
+        {
+            const double g = 1.0 + 30.0 * m * m;                                    // saw cada vez mas saturada
+            return std::tanh(g * saw(x)) / std::tanh(g);
+        }
+        case 20: return saw(x + 0.35 * m * std::sin(2.0 * pi * x));                 // saw con deformacion de fase senoidal
+        case 21:
+        {
+            const double n = 2.0 + std::round(62.0 * (1.0 - m) * (1.0 - m));        // escalones: de 64 a 2
+            const double u = std::floor((0.5 * saw(x) + 0.5) * n) / std::max(n - 1.0, 1.0);
+            return 2.0 * std::min(u, 1.0) - 1.0;
+        }
+        case 22:
+        {
+            const double d = 0.1 + 0.4 * m;                                         // dos pulsos estrechos, el segundo se aleja
+            return (fr(x) < 0.1 ? 1.0 : 0.0) - (fr(x - d) < 0.1 ? 1.0 : 0.0);
+        }
+        case 23:
+        {
+            const double r = 1.0 + 7.0 * m, k = std::floor(r), t = r - k;           // ring mod con razon entera (mezcla entre enteros)
+            return std::sin(2.0 * pi * x) * ((1.0 - t) * std::sin(2.0 * pi * k * x) + t * std::sin(2.0 * pi * (k + 1.0) * x));
+        }
+        case 24: return std::sin(2.0 * pi * x + 8.0 * m * std::sin(4.0 * pi * x));  // FM con razon 1:2
+        case 25:
+        {
+            const double sk = 0.02 + 0.96 * m;                                      // triangulo que va de saw bajada a saw subida
+            return 2.0 * (x < sk ? x / sk : (1.0 - x) / (1.0 - sk)) - 1.0;
+        }
+        case 26: return std::sin(2.0 * pi * std::pow(x, 1.0 + 3.0 * m));            // seno con la fase comprimida
+        default: return saw(x + 0.5 * m * std::sin(4.0 * pi * x));                  // 27: saw con FM 1:2
+        }
     }
 
     // Amplitud del armónico h (con signo) para la tabla `tab` en la posición `m` (0..1)
@@ -177,15 +225,33 @@ private:
     {
         data_.assign(size_t(kTables) * kFrames * kMips * (kSize + 1), 0.0f);
         std::vector<std::complex<double>> spec(kSize);
+        constexpr int kN = 16384; // la forma de onda se muestrea con 4x de margen antes de pasarla a armónicos
+        std::vector<std::complex<double>> big(kN);
+        std::vector<std::complex<double>> coef(size_t(kMaxHarm) + 1);
 
         for (int tab = 0; tab < kTables; ++tab)
             for (int f = 0; f < kFrames; ++f)
             {
                 const double morph = double(f) / double(kFrames - 1);
                 double scale = 1.0;
-                std::vector<double> amp(size_t(kMaxHarm) + 1, 0.0);
-                for (int h = 1; h <= kMaxHarm; ++h)
-                    amp[size_t(h)] = amplitude(tab, h, morph);
+
+                // Coeficientes de cada armónico (en la escala que usa la FFT inversa de kSize)
+                if (tab < kFirstWaveTable)
+                {
+                    for (int h = 1; h <= kMaxHarm; ++h)
+                    {
+                        const double a = amplitude(tab, h, morph) * double(kSize) * 0.5;
+                        coef[size_t(h)] = std::complex<double>(0.0, -a) * std::polar(1.0, phaseOf(tab, h, morph));
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < kN; ++i)
+                        big[size_t(i)] = std::complex<double>(wave(tab, morph, double(i) / double(kN)), 0.0);
+                    fft(big, false);
+                    for (int h = 1; h <= kMaxHarm; ++h)
+                        coef[size_t(h)] = big[size_t(h)] * (double(kSize) / double(kN));
+                }
 
                 for (int m = 0; m < kMips; ++m)
                 {
@@ -193,10 +259,8 @@ private:
                     const int hmax = kMaxHarm >> m;
                     for (int h = 1; h <= hmax; ++h)
                     {
-                        const double a = amp[size_t(h)] * double(kSize) * 0.5;
-                        const std::complex<double> c = std::complex<double>(0.0, -a) * std::polar(1.0, phaseOf(tab, h, morph));
-                        spec[size_t(h)] = c;
-                        spec[size_t(kSize - h)] = std::conj(c);
+                        spec[size_t(h)] = coef[size_t(h)];
+                        spec[size_t(kSize - h)] = std::conj(coef[size_t(h)]);
                     }
                     fft(spec, true);
 
