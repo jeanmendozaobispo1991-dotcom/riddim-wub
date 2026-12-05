@@ -844,6 +844,10 @@ public:
         for (int i = 0; i < N; ++i)
             g[size_t(i)] = float(std::pow(10.0, -3.0 * baseLen_[size_t(i)] * sizeScale / (rt60 * sr_))); // ganancia por vuelta para RT60
 
+        // Nivel de la parte mojada normalizado (medido con ruido): el reverb suena tan fuerte como el seco con cualquier Decay,
+        // como hace Valhalla; así la mezcla no se hunde al subir Mezcla
+        const float dec = std::clamp(p_.decay, 0.0f, 1.0f);
+        const float wetNorm = std::pow(10.0f, (4.9f - 3.6f * dec * dec) / 20.0f);
         float* io[2] = {l, r};
         mix_.begin(n);
         std::array<float, N> x{}, y{};
@@ -915,8 +919,10 @@ public:
                 wl = wr = 0.0f;
                 reset();
             }
-            io[0][i] = dryL * (1.0f - m) + wl * m;
-            io[1][i] = dryR * (1.0f - m) + wr * m;
+            // Fundido seno/coseno (potencia constante), como el Mix de ValhallaRoom: el volumen se mantiene en todo el recorrido
+            const float gd = std::cos(m * 1.5707963f), gw = std::sin(m * 1.5707963f) * wetNorm;
+            io[0][i] = dryL * gd + wl * gw;
+            io[1][i] = dryR * gd + wr * gw;
         }
         mix_.end();
     }
