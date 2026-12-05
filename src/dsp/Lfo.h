@@ -74,6 +74,7 @@ public:
             phase_ = double(p.phase0);
         elapsed_ = 0.0;
         done_ = false;
+        retrig_ = true; // la salida puede saltar: se suaviza el escalón
     }
 
     // ppqStart: posición del DAW en negras al inicio del bloque (negativa si el DAW no está reproduciendo)
@@ -115,7 +116,17 @@ public:
         const double tau = double(std::clamp(p.smooth, 0.0f, 1.0f)) * 0.2;
         const float c = tau <= 1.0e-6 ? 1.0f : float(1.0 - std::exp(-dt / tau));
         smoothed_ += (raw - smoothed_) * c;
-        out_ = smoothed_;
+        // Al reiniciar el LFO con una nota (o al volver a empezar Delay/Rise) la salida saltaría de golpe y el filtro
+        // daría un clic: se guarda el salto y se deja morir en ~6 ms
+        if (retrig_)
+        {
+            jump_ = out_ - smoothed_;
+            retrig_ = false;
+        }
+        out_ = smoothed_ + jump_;
+        jump_ *= float(std::exp(-dt / 0.006));
+        if (std::abs(jump_) < 1.0e-5f)
+            jump_ = 0.0f;
     }
 
     float value() const noexcept { return out_; } // -1..1
@@ -139,8 +150,8 @@ private:
 
     const std::atomic<float>* table_ = nullptr;
     double sr_ = 48000.0, phase_ = 0.0, elapsed_ = 0.0;
-    float out_ = 0.0f, smoothed_ = 0.0f;
-    bool done_ = false;
+    float out_ = 0.0f, smoothed_ = 0.0f, jump_ = 0.0f;
+    bool done_ = false, retrig_ = false;
 };
 
 // Fuentes de modulación. Índices: 0-2 LFO, 3 ENV, 4 Velocity, 5 Mod wheel, 6-7 Macros

@@ -891,6 +891,35 @@ static void testLfoAnchor()
     CHECK(worst < 0.002, "la fase del LFO coincide con la posición musical aunque haya notas fuera de rejilla");
 }
 
+static void testLfoRetrigSmooth()
+{
+    std::printf("LFO sin escalones al reiniciar con una nota\n");
+    static std::atomic<float> tab[64];
+    for (int i = 0; i < 64; ++i)
+        tab[i].store(std::sin(2.0f * 3.14159265f * float(i) / 64.0f)); // seno: parte de 0, sube y baja entero
+    rdw::Lfo l;
+    l.prepare(48000.0);
+    l.setTable(tab);
+    rdw::LfoParams p;
+    p.sync = true;
+    p.div = 3;
+    p.anchor = false; // sin DAW: cada nota reinicia el fase
+    const double bpm = 140.0;
+    double worst = 0.0;
+    float prev = 0.0f;
+    for (int b = 0; b < 4000; ++b)
+    {
+        if (b % 211 == 100) // notas que no coinciden con el ciclo del LFO
+            l.noteOn(p, false);
+        l.advance(32, bpm, p);
+        if (b > 0)
+            worst = std::max(worst, double(std::abs(l.value() - prev)));
+        prev = l.value();
+    }
+    std::printf("  salto maximo entre dos pasos de control: %.3f\n", worst);
+    CHECK(worst < 0.45, "al reiniciar el LFO la modulacion no da escalones");
+}
+
 static void testSubShapes()
 {
     std::printf("Formas del Sub\n");
@@ -1244,6 +1273,7 @@ int main()
     testSubBass();
     testFm();
     testLfoAnchor();
+    testLfoRetrigSmooth();
     testStereoUnison();
     testWarp();
     if (g_failures == 0)
