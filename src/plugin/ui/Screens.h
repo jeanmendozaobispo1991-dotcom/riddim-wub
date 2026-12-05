@@ -156,11 +156,11 @@ public:
     explicit OscPage(RiddimWubProcessor& p)
         : oscA(p.apvts, "oscA", "OSC A", col::teal), oscB(p.apvts, "oscB", "OSC B", col::pink),
           sub("SUB + RUIDO", col::cyan), subView(ShapeView::SubSine, col::cyan),
-          noiseView(ShapeView::Noise, col::grey), subShape(p.apvts, col::cyan), kSubLevel("Nivel", col::cyan), kSubOct("Octava", col::cyan),
-          kNoiseLevel("Nivel", col::grey), kNoiseTone("Tono", col::grey),
+          noiseView(ShapeView::Noise, col::grey), subShape(p.apvts, col::cyan), kSubLevel("Sub", col::cyan), kSubOct("Octava", col::cyan),
+          kNoiseLevel("Ruido", col::grey), kNoiseTone("Tono", col::grey),
           f1(p, "flt1", "FILTRO 1", col::teal), f2(p, "flt2", "FILTRO 2", col::pink),
           subDirect(p.apvts, "sub_direct", "SUB DIRECTO"), subDry(p.apvts, "sub_dry", "LIMPIO"), rbOn(p.apvts, "sub_rb_on", "RBASS"), rbOrig(p.apvts, "sub_rb_orig", "ORIG"),
-          rbFreq("Hz"), rbInt("dB Int"), rbGain("dB Out"), parallel(p.apvts, "flt_parallel", "PARALELO")
+          kRbFreq("Freq", col::cyan), kRbInt("Intens.", col::cyan), kRbGain("Salida", col::cyan), parallel(p.apvts, "flt_parallel", "PARALELO")
     {
         auto& apvts = p.apvts;
         addAndMakeVisible(oscA);
@@ -173,14 +173,16 @@ public:
         sub.addAndMakeVisible(rbOrig);
         rbOn.setTooltip(U("RBass: genera armónicos del grave del Sub (como el RBass de Waves) para que se oiga en altavoces pequeños. Por debajo de Freq el Sub se sustituye por sus armónicos"));
         rbOrig.setTooltip(U("Original: mantiene el grave original además de los armónicos. Apagado, solo quedan los armónicos (efecto fundamental perdida)"));
-        rbFreq.attach(apvts, "sub_rb_freq", [](double v) { return juce::String(juce::roundToInt(v)); });
-        rbInt.attach(apvts, "sub_rb_int", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1); });
-        rbGain.attach(apvts, "sub_rb_gain", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1); });
-        for (auto* f : {&rbFreq, &rbInt, &rbGain})
-            sub.addAndMakeVisible(*f);
+        kRbFreq.attach(apvts, "sub_rb_freq", [](double v) { return juce::String(juce::roundToInt(v)) + " Hz"; });
+        kRbInt.attach(apvts, "sub_rb_int", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; });
+        kRbGain.attach(apvts, "sub_rb_gain", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; });
+        kRbFreq.slider().setDoubleClickReturnValue(true, 60.0);
+        kRbInt.slider().setDoubleClickReturnValue(true, 0.0);
+        kRbGain.slider().setDoubleClickReturnValue(true, 0.0);
+        for (auto* k : {&kRbFreq, &kRbInt, &kRbGain})
+            sub.addAndMakeVisible(*k);
         subDry.setTooltip(U("Sub limpio: el Sub no pasa por filtros, distorsión, OTT ni ningún efecto; sale tal cual se sintetiza"));
         subView.bindShape(apvts, "sub_shape");
-        sub.addAndMakeVisible(noiseView);
         kSubLevel.attach(apvts, "sub_level", pct);
         kSubOct.attach(apvts, "sub_oct", [](double v) { return juce::String("-") + juce::String(juce::roundToInt(v)) + " oct"; });
         kSubOct.slider().setDoubleClickReturnValue(true, 1.0);
@@ -214,24 +216,16 @@ public:
             subShape.setBounds(row);
         }
         s.removeFromTop(1);
-        spreadRow({&kSubLevel, &kSubOct}, s.removeFromTop(70));
-        s.removeFromTop(2);
+        spreadRow({&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone}, s.removeFromTop(74));
+        s.removeFromTop(4);
         {
-            // RBass: encendido y Original, y debajo Freq / Intensidad / Salida
+            // RBass: encendido y Original, y debajo las perillas Freq / Intensidad / Salida
             auto row = s.removeFromTop(22);
             rbOn.setBounds(row.removeFromLeft(row.getWidth() / 2).reduced(1, 0));
             rbOrig.setBounds(row.reduced(1, 0));
             s.removeFromTop(2);
-            auto row2 = s.removeFromTop(22);
-            const int fw = row2.getWidth() / 3;
-            rbFreq.setBounds(row2.removeFromLeft(fw).reduced(1, 0));
-            rbInt.setBounds(row2.removeFromLeft(fw).reduced(1, 0));
-            rbGain.setBounds(row2.reduced(1, 0));
+            spreadRow({&kRbFreq, &kRbInt, &kRbGain}, s.removeFromTop(76));
         }
-        s.removeFromTop(6);
-        noiseView.setBounds(s.removeFromTop(20));
-        s.removeFromTop(2);
-        spreadRow({&kNoiseLevel, &kNoiseTone}, s.removeFromTop(74));
 
         r.removeFromTop(12);
         const int w = (r.getWidth() - 12) / 2;
@@ -250,7 +244,7 @@ private:
     Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
     FilterPanel f1, f2;
     ToggleBtn subDirect, subDry, rbOn, rbOrig, parallel;
-    Field rbFreq, rbInt, rbGain;
+    Knob kRbFreq, kRbInt, kRbGain;
 };
 
 // ---------------------------------------------------------------- Pantalla MOD

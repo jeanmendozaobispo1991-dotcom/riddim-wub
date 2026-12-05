@@ -46,7 +46,7 @@ public:
     {
         on_ = p.on;
         orig_ = p.original;
-        const float f = std::clamp(p.freqHz, 20.0f, 400.0f);
+        const float f = std::clamp(p.freqHz, 20.0f, 500.0f);
         if (std::abs(f - lastFreq_) > 1.0e-3f)
         {
             lastFreq_ = f;

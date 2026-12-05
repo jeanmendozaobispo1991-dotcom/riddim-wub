@@ -162,7 +162,7 @@
     X(lfo3_phase, "LFO 3 Fase", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", false) \
     X(sub_dry, "Sub limpio", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
     X(sub_rb_on, "Sub RBass", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
-    X(sub_rb_freq, "Sub RBass Freq", 'F', 30.0f, 200.0f, 60.0f, 0.5f, 1.0f, " Hz", false) \
+    X(sub_rb_freq, "Sub RBass Freq", 'F', 20.0f, 500.0f, 60.0f, 0.4f, 1.0f, " Hz", false) \
     X(sub_rb_int, "Sub RBass Intensidad", 'F', -24.0f, 12.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
     X(sub_rb_orig, "Sub RBass Original", 'B', 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, "", false) \
     X(sub_rb_gain, "Sub RBass Salida", 'F', -12.0f, 12.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
