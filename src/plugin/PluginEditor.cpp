@@ -14,6 +14,10 @@ void RiddimWubEditor::Content::paint(juce::Graphics& g)
     g.drawText("RIDDIM", juce::Rectangle<float>(16.0f, 16.0f, w1 + 4.0f, 44.0f), juce::Justification::centredLeft);
     g.setColour(col::teal);
     g.drawText("WUB", juce::Rectangle<float>(16.0f + w1, 16.0f, 70.0f, 44.0f), juce::Justification::centredLeft);
+    // Fecha de compilación: sirve para saber qué versión está cargada en el DAW
+    g.setColour(col::dim.withAlpha(0.7f));
+    g.setFont(juce::Font(juce::FontOptions(9.5f)));
+    g.drawText(juce::String("compilado ") + __DATE__ + " " + __TIME__, juce::Rectangle<float>(16.0f, 56.0f, 220.0f, 12.0f), juce::Justification::centredLeft);
 }
 
 RiddimWubEditor::RiddimWubEditor(RiddimWubProcessor& p)
