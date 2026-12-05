@@ -58,10 +58,10 @@ public:
         auto r = inner();
         if (graph_)
         {
-            graph_->setBounds(r.removeFromTop(knobs_.size() >= 8 ? 92 : 124));
+            graph_->setBounds(r.removeFromTop(knobs_.size() >= 7 ? 92 : 124));
             r.removeFromTop(6);
         }
-        const int cols = knobs_.size() >= 8 ? 4 : 3, cw = r.getWidth() / cols, rowH = knobs_.size() >= 8 ? 62 : 70;
+        const int cols = knobs_.size() >= 7 ? 4 : 3, cw = r.getWidth() / cols, rowH = knobs_.size() >= 7 ? 62 : 70;
         int i = 0;
         for (auto* k : knobs_)
         {
@@ -118,7 +118,9 @@ public:
             std::make_unique<ModFxGraph>(ap, col::violet, ModFxGraph::Phaser, "fx_phaser"));
         add(p, "DELAY", col::grey, "fx_delay_on", {{"Tiempo", "fx_delay_div", names({"1/16", "1/8", "1/8.", "1/4", "1/4.", "1/2", "1/1"})}, {"Feedback", "fx_delay_fb", pct}, {"Mezcla", "fx_delay_mix", pct}},
             std::make_unique<DelayGraph>(ap, col::grey), "fx_delay_ping", "PING-PONG");
-        add(p, "REVERB", col::teal, "fx_reverb_on", {{U("Tamaño"), "fx_reverb_size", pct}, {"Damp", "fx_reverb_damp", pct}, {"Mezcla", "fx_reverb_mix", pct}},
+        add(p, "REVERB", col::teal, "fx_reverb_on", {{U("TAMAÑO"), "fx_reverb_size", pct}, {"Decay", "fx_reverb_decay", [](double v) { return juce::String(0.25 * std::pow(48.0, v), 1) + " s"; }},
+             {"PRE", "fx_reverb_pre", [](double v) { return juce::String(juce::roundToInt(v * 200.0)) + " ms"; }},
+             {"Damp", "fx_reverb_damp", pct}, {U("DIFUSIÓN"), "fx_reverb_diff", pct}, {"Mod", "fx_reverb_mod", pct}, {"Mezcla", "fx_reverb_mix", pct}},
             std::make_unique<ReverbGraph>(ap, col::teal));
 
         for (int i = 0; i < 10; ++i)

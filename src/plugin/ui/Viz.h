@@ -485,7 +485,7 @@ public:
         paintFrame(g);
         const auto b = getLocalBounds().toFloat().reduced(10.0f, 18.0f);
         const float size = P("fx_reverb_size"), damp = P("fx_reverb_damp"), mix = P("fx_reverb_mix");
-        const float decay = 0.4f + size * 5.0f; // segundos (ilustrativo)
+        const float decay = float(0.25 * std::pow(48.0, double(P("fx_reverb_decay")))) * (0.7f + 0.6f * size); // segundos (aprox.)
         g.setColour(col::line);
         g.drawHorizontalLine(juce::roundToInt(b.getBottom()), b.getX(), b.getRight());
 
@@ -507,7 +507,7 @@ public:
     }
 
 protected:
-    float stateHash() const override { return P("fx_reverb_size") * 3.0f + P("fx_reverb_damp") * 5.0f + P("fx_reverb_mix") * 7.0f; }
+    float stateHash() const override { return P("fx_reverb_size") * 3.0f + P("fx_reverb_damp") * 5.0f + P("fx_reverb_mix") * 7.0f + P("fx_reverb_decay") * 11.0f; }
 };
 
 // ------------------------------------------------------------------ Monitor de salida: osciloscopio + espectro

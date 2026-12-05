@@ -22,7 +22,7 @@ struct FxParams
     struct Flanger { bool on = false; float rate = 0.3f, depth = 0.6f, fb = 0.5f, mix = 0.5f; } flanger;
     struct Phaser { bool on = false; float rate = 0.4f, depth = 0.7f, fb = 0.4f, mix = 0.5f; } phaser;
     struct Delay { bool on = false; int div = 3; float fb = 0.4f, mix = 0.3f; bool ping = false; } delay;
-    struct Reverb { bool on = false; float size = 0.5f, damp = 0.5f, mix = 0.25f; } reverb;
+    struct Reverb { bool on = false; float size = 0.5f, damp = 0.5f, mix = 0.25f, decay = 0.45f, predelay = 0.1f, diffusion = 0.7f, mod = 0.3f; } reverb;
     std::array<int, 10> order{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}};
 };
 
@@ -773,22 +773,36 @@ private:
 };
 
 // ------------------------------------------------------------------ 10 Reverb (estilo Freeverb)
+// Reverb de red de retardos con realimentación (FDN), con el planteamiento de las reverbs algorítmicas modernas
+// (Lexicon / Valhalla): líneas de retardo cortas con mucha realimentación mezcladas por una matriz ortogonal
+// (Householder), retardos modulados despacio para que no suene metálica, difusión de entrada con allpass en
+// cascada, amortiguación de agudos dentro del lazo, pre-delay y reflexiones tempranas.
 class Reverb
 {
 public:
+    static constexpr int N = 8;
+
     void prepare(double sr)
     {
-        static constexpr int combT[8] = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
-        static constexpr int apT[4] = {556, 441, 341, 225};
-        const double s = sr / 44100.0;
-        for (int ch = 0; ch < 2; ++ch)
+        sr_ = sr;
+        static constexpr int base[N] = {1087, 1283, 1439, 1613, 1867, 2053, 2243, 2477}; // muestras a 48 kHz (~23-52 ms)
+        static constexpr int apLen[4] = {142, 107, 379, 277};
+        const double s = sr / 48000.0;
+        for (int i = 0; i < N; ++i)
         {
-            const int spread = ch * int(23 * s);
-            for (int i = 0; i < 8; ++i)
-                comb_[size_t(ch)][size_t(i)].buf.assign(size_t(combT[i] * s) + size_t(spread) + 1, 0.0f);
-            for (int i = 0; i < 4; ++i)
-                ap_[size_t(ch)][size_t(i)].buf.assign(size_t(apT[i] * s) + size_t(spread) + 1, 0.0f);
+            baseLen_[size_t(i)] = double(base[i]) * s;
+            line_[size_t(i)].resize(size_t(baseLen_[size_t(i)] * 2.3) + 64);
+            rate_[size_t(i)] = 0.11 + 0.043 * double(i); // Hz: lentos y distintos entre sí
         }
+        for (int i = 0; i < 4; ++i)
+            ap_[size_t(i)].resize(size_t(apLen[i] * s) + 8), apDelay_[size_t(i)] = int(apLen[i] * s);
+        static constexpr int lineAp[N] = {53, 67, 79, 97, 113, 131, 149, 173};
+        for (int i = 0; i < N; ++i)
+        {
+            lineApLen_[size_t(i)] = int(lineAp[i] * s);
+            lineAp_[size_t(i)].resize(size_t(lineApLen_[size_t(i)]) + 8);
+        }
+        pre_.assign(size_t(0.4 * sr) + 8, 0.0f);
         reset();
     }
     void set(const FxParams::Reverb& p) noexcept
@@ -798,65 +812,158 @@ public:
     }
     void reset() noexcept
     {
-        for (auto& c : comb_)
-            for (auto& x : c)
-            {
-                std::fill(x.buf.begin(), x.buf.end(), 0.0f);
-                x.idx = 0;
-                x.store = 0.0f;
-            }
-        for (auto& c : ap_)
-            for (auto& x : c)
-            {
-                std::fill(x.buf.begin(), x.buf.end(), 0.0f);
-                x.idx = 0;
-            }
+        for (auto& l : line_)
+            l.clear();
+        for (auto& a : ap_)
+            a.clear();
+        for (auto& a : lineAp_)
+            a.clear();
+        std::fill(pre_.begin(), pre_.end(), 0.0f);
+        preIdx_ = 0;
+        lp_.fill(0.0f);
+        for (int i = 0; i < N; ++i)
+            phase_[size_t(i)] = double(i) / double(N);
+        erLp_ = 0.0f;
     }
+
     void process(float* l, float* r, int n) noexcept
     {
+        const double s = sr_ / 48000.0;
+        const float size = std::clamp(p_.size, 0.0f, 1.0f);
+        const double sizeScale = 0.45 + 1.55 * double(size); // 0.45x .. 2x de la longitud base de las líneas
+        const double rt60 = 1.2 * 0.25 * std::pow(48.0, double(std::clamp(p_.decay, 0.0f, 1.0f))); // 0.25 .. 12 s (medidos; el 1.33 compensa la caída real)
+        const double fc = 18000.0 * std::pow(1200.0 / 18000.0, double(std::clamp(p_.damp, 0.0f, 1.0f)));
+        const float dampCoef = float(1.0 - std::exp(-2.0 * 3.14159265358979 * fc / sr_));
+        const float apG = 0.2f + 0.5f * std::clamp(p_.diffusion, 0.0f, 1.0f);
+        const double modDepth = double(std::clamp(p_.mod, 0.0f, 1.0f)) * 7.0 * s; // muestras; con tasas lentas casi no cambia el tono
+        const int preSamples = int(double(std::clamp(p_.predelay, 0.0f, 1.0f)) * 0.2 * sr_);
+        static constexpr float erTime[6] = {0.0091f, 0.0143f, 0.0197f, 0.0271f, 0.0353f, 0.0449f};
+        static constexpr float erGain[6] = {0.7f, 0.6f, 0.5f, 0.42f, 0.35f, 0.28f};
+
+        std::array<float, N> g{};
+        for (int i = 0; i < N; ++i)
+            g[size_t(i)] = float(std::pow(10.0, -3.0 * baseLen_[size_t(i)] * sizeScale / (rt60 * sr_))); // ganancia por vuelta para RT60
+
         float* io[2] = {l, r};
-        const float fb = 0.7f + 0.28f * std::clamp(p_.size, 0.0f, 1.0f);
-        const float damp = 0.6f * std::clamp(p_.damp, 0.0f, 1.0f);
         mix_.begin(n);
+        std::array<float, N> x{}, y{};
         for (int i = 0; i < n; ++i)
         {
-            const float in = (io[0][i] + io[1][i]) * 0.015f;
             const float m = mix_.next();
-            for (int ch = 0; ch < 2; ++ch)
+            const float dryL = io[0][i], dryR = io[1][i];
+            const float mono = (dryL + dryR) * 0.5f;
+
+            // Pre-delay (y reflexiones tempranas, que leen del mismo historial)
+            pre_[preIdx_] = mono;
+            const auto tap = [&](int d) {
+                const size_t k = (preIdx_ + pre_.size() - size_t(std::min<int>(d, int(pre_.size()) - 1))) % pre_.size();
+                return pre_[k];
+            };
+            float in = tap(preSamples);
+            float erL = 0.0f, erR = 0.0f;
+            for (int k = 0; k < 6; ++k)
             {
-                float out = 0.0f;
-                for (auto& c : comb_[size_t(ch)])
-                {
-                    const float y = c.buf[c.idx];
-                    c.store = y * (1.0f - damp) + c.store * damp;
-                    c.buf[c.idx] = in + c.store * fb;
-                    if (++c.idx >= c.buf.size())
-                        c.idx = 0;
-                    out += y;
-                }
-                for (auto& a : ap_[size_t(ch)])
-                {
-                    const float b = a.buf[a.idx];
-                    a.buf[a.idx] = out + b * 0.5f;
-                    out = b - out;
-                    if (++a.idx >= a.buf.size())
-                        a.idx = 0;
-                }
-                if (!std::isfinite(out))
-                    out = 0.0f;
-                io[ch][i] = io[ch][i] * (1.0f - m) + out * 3.0f * m;
+                const float v = tap(preSamples + int(double(erTime[k]) * sizeScale * sr_)) * erGain[k];
+                (k & 1 ? erR : erL) += v;
             }
+            if (++preIdx_ >= pre_.size())
+                preIdx_ = 0;
+
+            // Difusión de entrada: allpass en cascada
+            for (int k = 0; k < 4; ++k)
+            {
+                auto& a = ap_[size_t(k)];
+                const float z = a.read(apDelay_[size_t(k)]);
+                const float v = in + apG * z;
+                a.write(v);
+                in = z - apG * v;
+            }
+
+            // Lectura de las líneas con retardo modulado
+            for (int k = 0; k < N; ++k)
+            {
+                phase_[size_t(k)] += rate_[size_t(k)] / sr_;
+                if (phase_[size_t(k)] >= 1.0)
+                    phase_[size_t(k)] -= 1.0;
+                const double d = baseLen_[size_t(k)] * sizeScale + modDepth * std::sin(6.283185307179586 * phase_[size_t(k)]);
+                x[size_t(k)] = line_[size_t(k)].readFrac(d);
+                lp_[size_t(k)] += (x[size_t(k)] - lp_[size_t(k)]) * dampCoef; // agudos mueren antes que los graves
+                y[size_t(k)] = lp_[size_t(k)] * g[size_t(k)];
+            }
+            float sum = 0.0f;
+            for (int k = 0; k < N; ++k)
+                sum += y[size_t(k)];
+            const float hh = sum * (2.0f / float(N)); // Householder: y - (2/N) * suma
+            for (int k = 0; k < N; ++k)
+            {
+                // Un allpass corto en cada línea: más densidad y cada línea suena distinta (estéreo sin metal)
+                const float v = y[size_t(k)] - hh + in * kIn * ((k & 2) ? -1.0f : 1.0f);
+                auto& a = lineAp_[size_t(k)];
+                const float z = a.read(lineApLen_[size_t(k)]);
+                const float w = v + apG * 0.8f * z;
+                a.write(w);
+                line_[size_t(k)].write(z - apG * 0.8f * w);
+            }
+
+            // Salida estéreo: líneas pares a L e impares a R
+            float lateL = 0.0f, lateR = 0.0f;
+            for (int k = 0; k < N; ++k)
+                ((k & 1) ? lateR : lateL) += x[size_t(k)] * ((k & 2) ? -1.0f : 1.0f);
+            float wl = lateL * kOut + erL * 0.4f, wr = lateR * kOut + erR * 0.4f;
+            if (!std::isfinite(wl) || !std::isfinite(wr))
+            {
+                wl = wr = 0.0f;
+                reset();
+            }
+            io[0][i] = dryL * (1.0f - m) + wl * m;
+            io[1][i] = dryR * (1.0f - m) + wr * m;
         }
         mix_.end();
     }
 
 private:
-    struct Comb { std::vector<float> buf; size_t idx = 0; float store = 0.0f; };
-    struct Ap { std::vector<float> buf; size_t idx = 0; };
+    static constexpr float kIn = 0.35f, kOut = 0.7f;
+
+    struct Line
+    {
+        std::vector<float> buf;
+        size_t idx = 0;
+        void resize(size_t n) { buf.assign(n, 0.0f); idx = 0; }
+        void clear() { std::fill(buf.begin(), buf.end(), 0.0f); idx = 0; }
+        void write(float v) noexcept
+        {
+            buf[idx] = v;
+            if (++idx >= buf.size())
+                idx = 0;
+        }
+        // d muestras atrás (fraccionario, interpolación lineal)
+        float readFrac(double d) const noexcept
+        {
+            const double dd = std::clamp(d, 1.0, double(buf.size()) - 3.0);
+            const double pos = double(idx) - dd;
+            const double fl = std::floor(pos);
+            const float f = float(pos - fl);
+            const size_t n = buf.size();
+            const size_t i0 = size_t(int64_t(fl) % int64_t(n) + int64_t(n)) % n;
+            const size_t i1 = (i0 + 1) % n;
+            return buf[i0] + (buf[i1] - buf[i0]) * f;
+        }
+        float read(int d) const noexcept { return buf[(idx + buf.size() - size_t(d)) % buf.size()]; }
+    };
+
+    double sr_ = 48000.0;
     FxParams::Reverb p_;
     fxdetail::Slew mix_;
-    std::array<std::array<Comb, 8>, 2> comb_;
-    std::array<std::array<Ap, 4>, 2> ap_;
+    std::array<Line, N> line_;
+    std::array<Line, 4> ap_;
+    std::array<int, 4> apDelay_{};
+    std::array<Line, N> lineAp_;
+    std::array<int, N> lineApLen_{};
+    std::array<double, N> baseLen_{}, rate_{}, phase_{};
+    std::array<float, N> lp_{};
+    std::vector<float> pre_;
+    size_t preIdx_ = 0;
+    float erLp_ = 0.0f;
 };
 
 // ------------------------------------------------------------------ Rack
@@ -924,7 +1031,7 @@ public:
     }
 
     // true: no hay nada que procesar (todo apagado o sin señal desde hace 8 s)
-    bool idle() const noexcept { return !anyOn() || quiet_ > 8.0 * sr_; }
+    bool idle() const noexcept { return !anyOn() || quiet_ > 16.0 * sr_; }
 
     void process(float* l, float* r, int n) noexcept
     {
@@ -936,7 +1043,7 @@ public:
         if (peak < 1.0e-7f)
         {
             quiet_ += n;
-            if (quiet_ > 8.0 * sr_)
+            if (quiet_ > 16.0 * sr_)
             {
                 if (!cleared_)
                 {

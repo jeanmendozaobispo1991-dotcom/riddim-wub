@@ -209,7 +209,8 @@ rdw::FxParams RiddimWubProcessor::toFx(const float* v) const noexcept
     f.flanger = {B(pid::fx_flanger_on), v[pid::fx_flanger_rate], v[pid::fx_flanger_depth], v[pid::fx_flanger_fb], v[pid::fx_flanger_mix]};
     f.phaser = {B(pid::fx_phaser_on), v[pid::fx_phaser_rate], v[pid::fx_phaser_depth], v[pid::fx_phaser_fb], v[pid::fx_phaser_mix]};
     f.delay = {B(pid::fx_delay_on), I(pid::fx_delay_div), v[pid::fx_delay_fb], v[pid::fx_delay_mix], B(pid::fx_delay_ping)};
-    f.reverb = {B(pid::fx_reverb_on), v[pid::fx_reverb_size], v[pid::fx_reverb_damp], v[pid::fx_reverb_mix]};
+    f.reverb = {B(pid::fx_reverb_on),         v[pid::fx_reverb_size], v[pid::fx_reverb_damp], v[pid::fx_reverb_mix], v[pid::fx_reverb_decay],
+                v[pid::fx_reverb_pre], v[pid::fx_reverb_diff], v[pid::fx_reverb_mod]};
     for (size_t i = 0; i < 10; ++i)
         f.order[i] = order_[i].load(std::memory_order_relaxed);
     return f;

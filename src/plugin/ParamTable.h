@@ -172,4 +172,8 @@
     X(mix_vol_b, "Osc B Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
     X(mix_vol_sub, "Sub Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
     X(mix_vol_noise, "Ruido Volumen", 'F', -60.0f, 6.0f, 0.0f, 1.0f, 0.1f, " dB", false) \
-    X(sub_octave, "Sub Octava (desplazamiento)", 'I', -5.0f, 3.0f, -1.0f, 1.0f, 1.0f, "", false)
+    X(sub_octave, "Sub Octava (desplazamiento)", 'I', -5.0f, 3.0f, -1.0f, 1.0f, 1.0f, "", false) \
+    X(fx_reverb_decay, "Reverb Decay", 'F', 0.0f, 1.0f, 0.45f, 1.0f, 0.0f, "", false) \
+    X(fx_reverb_pre, "Reverb Predelay", 'F', 0.0f, 1.0f, 0.1f, 1.0f, 0.0f, "", false) \
+    X(fx_reverb_diff, "Reverb Difusion", 'F', 0.0f, 1.0f, 0.7f, 1.0f, 0.0f, "", false) \
+    X(fx_reverb_mod, "Reverb Modulacion", 'F', 0.0f, 1.0f, 0.3f, 1.0f, 0.0f, "", false)
