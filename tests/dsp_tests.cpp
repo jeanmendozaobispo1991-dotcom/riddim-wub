@@ -1012,6 +1012,50 @@ static void testSubBass()
     CHECK(finite && pk < 1.0f, "la salida es finita y no pasa de 0 dBFS ni con +12 dB");
 }
 
+static void testFm()
+{
+    std::printf("FM entre osciladores\n");
+    const auto mag = [](const std::vector<float>& v, double f) {
+        double re = 0, im = 0;
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            const double ph = 2.0 * rdw::kPi * f * double(i) / 48000.0;
+            re += v[i] * std::cos(ph);
+            im += v[i] * std::sin(ph);
+        }
+        return 2.0 * std::sqrt(re * re + im * im) / double(v.size());
+    };
+    const auto run = [&](float fm, double& h2, bool& finite) {
+        rdw::Params p;
+        p.oscLevel = 0.8f;
+        p.subLevel = 0.0f;
+        p.voices = 1;
+        p.tableA = p.tableB = 7; // seno -> saw, posicion 0 = seno
+        p.oscPos = p.bPos = 0.0f;
+        p.bLevel = 0.0f; // B en silencio: modula igual
+        p.fmA = fm;
+        rdw::MonoSynth s;
+        s.prepare(48000.0, p);
+        s.setParams(p);
+        s.noteOn(57, 1.0f);
+        std::vector<float> w(48000), r(48000);
+        s.renderStereo(w.data(), r.data(), 48000);
+        finite = true;
+        for (float v : w)
+            finite = finite && std::isfinite(v);
+        h2 = mag(std::vector<float>(w.begin() + 24000, w.end()), 440.0);
+    };
+    double h0, h3, h10;
+    bool f0, f3, f10;
+    run(0.0f, h0, f0);
+    run(0.3f, h3, f3);
+    run(1.0f, h10, f10);
+    std::printf("  2º armonico: FM 0 -> %.3f, FM 0.3 -> %.3f\n", h0, h3);
+    CHECK(h0 < 0.01, "sin FM el seno no tiene armonicos");
+    CHECK(h3 > 0.05, "con FM aparecen bandas laterales aunque B este a nivel 0");
+    CHECK(f0 && f3 && f10, "la FM es finita incluso al maximo");
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1198,6 +1242,7 @@ int main()
     testSubShapes();
     testSubDry();
     testSubBass();
+    testFm();
     testLfoAnchor();
     testStereoUnison();
     testWarp();

@@ -671,8 +671,8 @@ class OscPanel : public Panel, private juce::Timer
 public:
     OscPanel(APVTS& apvts, const juce::String& prefix, const juce::String& title, juce::Colour colour)
         : Panel(title, colour), view(apvts, prefix + "_pos", prefix + "_table", colour), apvts_(apvts), tableId_(prefix + "_table"), table(""),
-          kPos(U("Posición"), colour), kWarp1("Bend", colour), kWarp2("Sync", colour), kLevel("Nivel", colour),
-          kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), kStereo(U("Estéreo"), colour), fOct("Oct"), fSemi("Semi"),
+          kPos(U("Pos."), colour), kWarp1("Bend", colour), kWarp2("Sync", colour), kLevel("Nivel", colour),
+          kVoices("Voces", colour), kDetune("Detune", colour), kBlend("Blend", colour), kStereo(U("Ancho"), colour), kFm("FM", colour), fOct("Oct"), fSemi("Semi"),
           fFine("Fino"), fPhase("Fase"), fRand("Rand")
     {
         addAndMakeVisible(view);
@@ -694,9 +694,12 @@ public:
         kDetune.attach(apvts, prefix + "_detune", pct);
         kBlend.attach(apvts, prefix + "_blend", pct);
         kStereo.attach(apvts, prefix + "_stereo", pct);
+        kFm.attach(apvts, prefix + "_fm", pct);
+        kFm.slider().setTooltip(prefix == "oscA" ? U("FM: el Osc B modula la fase del Osc A (síntesis FM). La frecuencia de B (OCT/SEMI/FINO) fija la razón. B puede estar a 0 de nivel y seguir modulando")
+                                        : U("FM: el Osc A modula la fase del Osc B. La frecuencia de A fija la razón"));
         kWarp1.attach(apvts, prefix + "_warp1", pct);
         kWarp2.attach(apvts, prefix + "_warp2", pct);
-        for (auto* k : {&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend, &kStereo})
+        for (auto* k : {&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend, &kStereo, &kFm})
             addAndMakeVisible(*k);
 
         fOct.attach(apvts, prefix + "_oct", signedInt);
@@ -724,7 +727,7 @@ public:
         auto knobs = a.removeFromBottom(78);
         a.removeFromBottom(4);
         view.setBounds(a);
-        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend, &kStereo}, knobs);
+        spreadRow({&kPos, &kWarp1, &kWarp2, &kLevel, &kVoices, &kDetune, &kBlend, &kStereo, &kFm}, knobs);
         spreadRow({&fOct, &fSemi, &fFine, &fPhase, &fRand}, fields, 24);
     }
 
@@ -776,7 +779,7 @@ private:
     APVTS& apvts_;
     juce::String tableId_;
     juce::TextButton table, prevT, nextT;
-    Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend, kStereo;
+    Knob kPos, kWarp1, kWarp2, kLevel, kVoices, kDetune, kBlend, kStereo, kFm;
     Field fOct, fSemi, fFine, fPhase, fRand;
 };
 

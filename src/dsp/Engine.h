@@ -39,6 +39,7 @@ struct Params
     float blend = 0.7f;     // 0..1 volumen de las voces laterales
     float spreadA = 0.6f, spreadB = 0.6f; // 0..1 apertura estéreo de las voces del unison
     float warpA1 = 0.0f, warpA2 = 0.0f; // 0..1 Bend y Sync
+    float fmA = 0.0f, fmB = 0.0f;       // 0..1 FM: B modula la fase de A (fmA) y A la de B (fmB)
     OscTune tuneA;
 
     // Osc B (nivel 0 por defecto: no cambia el sonido de la fase 1)
@@ -186,8 +187,11 @@ public:
     }
 
     // warp1 = Bend (curva la fase), warp2 = Sync (repite el ciclo dentro del ciclo). Ambos 0..1
-    float process(const WavetableBank& bank, int tab, double baseInc, float pos, float warp1 = 0.0f, float warp2 = 0.0f) noexcept
+    // fm = profundidad de la modulación de fase (ciclos por unidad de `mod`); mod = señal modulante (-1..1)
+    float process(const WavetableBank& bank, int tab, double baseInc, float pos, float warp1 = 0.0f, float warp2 = 0.0f,
+                  float fm = 0.0f, float mod = 0.0f) noexcept
     {
+        const double fmOff = double(fm) * double(mod);
         float sum = 0.0f, sumR = 0.0f;
         const double sync = 1.0 + 7.0 * double(warp2), bend = 1.0 + 3.0 * double(warp1);
         const double slope = sync * bend; // cuánto se acelera la fase: decide el mipmap
@@ -196,6 +200,11 @@ public:
             const double inc = std::min(baseInc * ratio_[size_t(i)], 0.49);
             double& ph = phase_[size_t(i)];
             double wp = ph;
+            if (fmOff != 0.0)
+            {
+                wp += fmOff; // FM (modulación de fase): la modulante desplaza dónde se lee la tabla
+                wp -= std::floor(wp);
+            }
             if (warp2 > 0.0f)
             {
                 wp *= sync;
@@ -203,7 +212,7 @@ public:
             }
             if (warp1 > 0.0f)
                 wp = std::pow(wp, bend);
-            const double mipInc = std::min(inc * slope, 0.49);
+            const double mipInc = std::min(inc * slope * (fm > 0.0f ? 1.0 + 2.5 * double(fm) : 1.0), 0.49); // con FM sube el contenido agudo
             float v = readWavetable(bank, tab, wp, mipInc, pos);
             // Sync con ratio no entero: al reiniciar el ciclo la onda da un salto. Se suaviza con polyBLEP
             if (warp2 > 0.0f && (ph < inc || ph > 1.0 - inc))
@@ -262,7 +271,7 @@ public:
         gTabA_ = gTabB_ = 1.0f;
         env_.prepare(sr_);
         subBass_.prepare(sr_);
-        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_})
+        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_, &fmA_, &fmB_})
             sm->prepare(sr_);
         for (auto& sm : pan_)
             sm.prepare(sr_);
@@ -274,6 +283,8 @@ public:
         wA2_.snap(p_.warpA2);
         wB1_.snap(p_.warpB1);
         wB2_.snap(p_.warpB2);
+        fmA_.snap(p_.fmA);
+        fmB_.snap(p_.fmB);
         lvA_.snap(target(0, p_.oscLevel));
         lvB_.snap(target(1, p_.bLevel));
         lvS_.snap(target(2, p_.subLevel));
@@ -304,6 +315,8 @@ public:
         wA2_.setTarget(p.warpA2);
         wB1_.setTarget(p.warpB1);
         wB2_.setTarget(p.warpB2);
+        fmA_.setTarget(p.fmA);
+        fmB_.setTarget(p.fmB);
         lvA_.setTarget(target(0, p.oscLevel));
         lvB_.setTarget(target(1, p.bLevel));
         lvS_.setTarget(target(2, p.subLevel));
@@ -353,6 +366,7 @@ public:
             resetOscs();
             subPhase_ = 0.0;
             subBass_.reset();
+            prevRawA_ = 0.0f;
             env_.gateOn();
         }
     }
@@ -430,16 +444,24 @@ private:
                 fadeTable(tabB_, gTabB_, p_.tableB);
 
                 float sa = 0.0f, sb = 0.0f, ss = 0.0f, sn = 0.0f, saR = 0.0f, sbR = 0.0f;
-                if (!lvA_.silent())
-                    {
-                        sa = la * gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * tuneA_, 0.49), pa, a1, a2);
-                        saR = la * gTabA_ * unisonA_.right();
-                    }
-                if (!lvB_.silent())
-                    {
-                        sb = lb * gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * tuneB_, 0.49), pb, b1, b2);
-                        sbR = lb * gTabB_ * unisonB_.right();
-                    }
+                // FM: el índice crece con el cuadrado del mando (de suave a muy metálico). La modulante es la
+                // salida de la otra oscilador antes de su nivel, así que puede estar a 0 y seguir modulando
+                const float fa = fmA_.next(), fb = fmB_.next();
+                const float fmDepthA = 5.0f * fa * fa, fmDepthB = 5.0f * fb * fb;
+                float rawB = 0.0f;
+                if (!lvB_.silent() || fa > 0.0005f)
+                {
+                    rawB = gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * tuneB_, 0.49), pb, b1, b2, fb > 0.0005f ? fmDepthB : 0.0f, prevRawA_);
+                    sb = lb * rawB;
+                    sbR = lb * gTabB_ * unisonB_.right();
+                }
+                if (!lvA_.silent() || fb > 0.0005f)
+                {
+                    const float rawA = gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * tuneA_, 0.49), pa, a1, a2, fa > 0.0005f ? fmDepthA : 0.0f, rawB);
+                    sa = la * rawA;
+                    saR = la * gTabA_ * unisonA_.right();
+                    prevRawA_ = rawA;
+                }
                 if (!lvS_.silent())
                     ss = ls * subWave(p_.subShape, subPhase_, inc * subMul_);
                 if (p_.subBass.on || !lvS_.silent())
@@ -604,7 +626,8 @@ private:
     std::array<float, kChunk> mainL_{}, mainR_{}, subL_{}, subR_{}, tmpL_{}, tmpR_{}, scratchR_{};
     UnisonOsc unisonA_, unisonB_;
     Adsr env_;
-    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_;
+    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_, fmA_, fmB_;
+    float prevRawA_ = 0.0f; // salida de A en la muestra anterior (modulante de B)
     std::array<Smoother, 4> pan_;
     Params p_;
     Rng rng_;

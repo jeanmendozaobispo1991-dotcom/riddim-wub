@@ -145,6 +145,8 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.spreadA = v[pid::oscA_stereo];
     p.spreadB = v[pid::oscB_stereo];
     p.warpA1 = v[pid::oscA_warp1];
+    p.fmA = v[pid::oscA_fm];
+    p.fmB = v[pid::oscB_fm];
     p.warpA2 = v[pid::oscA_warp2];
     p.warpB1 = v[pid::oscB_warp1];
     p.warpB2 = v[pid::oscB_warp2];
@@ -807,7 +809,7 @@ juce::StringArray RiddimWubProcessor::factoryPresetNames() const
 {
     return {"Init", "Riddim Wobble", "Growl Formant", "Sub Pressure", "Screech Lead", "Metal Chop", "Fold Wub",
             "Riddim Bounce", "Dist Reese", "Yoi Yoi Vocal", "Talking Bass", "Screamo Growl", "Laser Zap", "Hybrid Lead",
-            "Deep Sub Wobble", "Phaser Wub", "Tear Out", "Octave Growl", "Pluck Stab", "Wide Chorus Bass", "Neuro Sweep", "Sub Drop"};
+            "Deep Sub Wobble", "Phaser Wub", "Tear Out", "Octave Growl", "Pluck Stab", "Wide Chorus Bass", "Neuro Sweep", "Sub Drop", "FM Growl", "FM Bell Bass"};
 }
 
 void RiddimWubProcessor::loadFactoryPreset(int index)
@@ -1250,6 +1252,50 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 0, 0.6f);
         setMod("oscB_pos", 1, 0.4f);
         setMod("flt2_cutoff", 1, 0.35f);
+        break;
+    case 22: // FM: B (seno, en silencio) modula a A; el LFO abre y cierra el indice
+        setP("oscA_table", 7);
+        setP("oscA_pos", 0.0f);
+        setP("oscA_voices", 2);
+        setP("oscA_detune", 0.1f);
+        setP("oscB_table", 7);
+        setP("oscB_pos", 0.0f);
+        setP("oscB_level", 0.0f);
+        setP("oscB_oct", 0);
+        setP("oscA_fm", 0.3f);
+        setP("sub_level", 0.6f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 2500.0f);
+        setP("flt1_res", 0.25f);
+        setP("lfo1_div", 3);
+        setP("fx_dist_on", 1);
+        setP("fx_dist_drive", 0.3f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.4f);
+        fillShapePreset(0, 0);
+        setMod("oscA_fm", 0, 0.5f);
+        setMod("flt1_cutoff", 0, 0.3f);
+        break;
+    case 23: // FM de campana: razon 3:1 (B una octava y una quinta arriba) con caida de la envolvente
+        setP("oscA_table", 7);
+        setP("oscA_pos", 0.0f);
+        setP("oscA_voices", 1);
+        setP("oscB_table", 7);
+        setP("oscB_pos", 0.0f);
+        setP("oscB_level", 0.0f);
+        setP("oscB_oct", 1);
+        setP("oscB_semi", 7);
+        setP("oscA_fm", 0.15f);
+        setP("sub_level", 0.7f);
+        setP("flt1_on", 1);
+        setP("flt1_type", 1);
+        setP("flt1_cutoff", 6000.0f);
+        setP("amp_decay_ms", 350.0f);
+        setP("amp_sustain", 0.5f);
+        setP("fx_reverb_on", 1);
+        setP("fx_reverb_mix", 0.12f);
+        setMod("oscA_fm", 3, 0.5f);
         break;
     default: // caída de sub con glide
         setP("oscA_level", 0.3f);
