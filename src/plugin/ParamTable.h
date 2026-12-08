@@ -176,4 +176,7 @@
     X(fx_reverb_decay, "Reverb Decay", 'F', 0.0f, 1.0f, 0.45f, 1.0f, 0.0f, "", false) \
     X(fx_reverb_pre, "Reverb Predelay", 'F', 0.0f, 1.0f, 0.1f, 1.0f, 0.0f, "", false) \
     X(fx_reverb_diff, "Reverb Difusion", 'F', 0.0f, 1.0f, 0.7f, 1.0f, 0.0f, "", false) \
-    X(fx_reverb_mod, "Reverb Modulacion", 'F', 0.0f, 1.0f, 0.3f, 1.0f, 0.0f, "", false)
+    X(fx_reverb_mod, "Reverb Modulacion", 'F', 0.0f, 1.0f, 0.3f, 1.0f, 0.0f, "", false) \
+    X(oscA_pitch, "Osc A Pitch (mod)", 'F', -24.0f, 24.0f, 0.0f, 1.0f, 0.01f, " st", true) \
+    X(oscB_pitch, "Osc B Pitch (mod)", 'F', -24.0f, 24.0f, 0.0f, 1.0f, 0.01f, " st", true) \
+    X(noise_type, "Ruido Tipo", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false)

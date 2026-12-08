@@ -1112,6 +1112,32 @@ static void testMixVolume()
     CHECK(none < 1.0e-4f, "volumen 0 silencia las fuentes");
 }
 
+static void testPitchMod()
+{
+    std::printf("Pitch de los osciladores (modulable)\n");
+    const auto freq = [](float pitchA) {
+        rdw::Params p;
+        p.oscLevel = 0.8f;
+        p.subLevel = 0.0f;
+        p.voices = 1;
+        p.pitchA = pitchA;
+        rdw::MonoSynth s;
+        s.prepare(48000.0, p);
+        s.setParams(p);
+        s.noteOn(45, 1.0f);
+        std::vector<float> l(48000), r(48000);
+        s.renderStereo(l.data(), r.data(), 48000);
+        int cross = 0;
+        for (size_t i = 24001; i < l.size(); ++i)
+            cross += (l[i - 1] < 0.0f && l[i] >= 0.0f) ? 1 : 0;
+        return float(cross) * 2.0f; // cruces por segundo (la ventana es de medio segundo)
+    };
+    const float f0 = freq(0.0f), f12 = freq(12.0f), fm6 = freq(-6.0f);
+    std::printf("  cruces/s: 0 -> %.0f, +12 -> %.0f, -6 -> %.0f\n", f0, f12, fm6);
+    CHECK(f12 > f0 * 1.8f && f12 < f0 * 2.2f, "+12 semitonos duplica la frecuencia");
+    CHECK(fm6 > f0 * 0.64f && fm6 < f0 * 0.78f, "-6 semitonos la reduce a 0.707 veces");
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1300,6 +1326,7 @@ int main()
     testSubBass();
     testFm();
     testMixVolume();
+    testPitchMod();
     testLfoAnchor();
     testLfoRetrigSmooth();
     testStereoUnison();

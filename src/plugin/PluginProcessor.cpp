@@ -145,6 +145,8 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.spreadA = v[pid::oscA_stereo];
     p.spreadB = v[pid::oscB_stereo];
     p.warpA1 = v[pid::oscA_warp1];
+    p.pitchA = v[pid::oscA_pitch];
+    p.pitchB = v[pid::oscB_pitch];
     p.fmA = v[pid::oscA_fm];
     p.fmB = v[pid::oscB_fm];
     p.warpA2 = v[pid::oscA_warp2];
@@ -162,6 +164,7 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.subShape = I(pid::sub_shape);
     p.noiseLevel = v[pid::noise_level];
     p.noiseTone = v[pid::noise_tone];
+    p.noiseType = I(pid::noise_type);
     for (int k = 0; k < 4; ++k)
     {
         p.pan[size_t(k)] = v[pid::mix_pan_a + k];
@@ -1341,6 +1344,11 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 3, 0.5f);
         setMod("oscA_fm", 4, 0.2f);
         setMod("oscA_warp1", 6, 0.4f);
+        setMod("oscA_pitch", 3, 0.25f); // empieza una octava arriba y cae con la envolvente: el "disparo"
+        setMod("oscB_pitch", 3, 0.12f);
+        setP("noise_type", 1); // ruido rosa corto: el "clac" del disparo
+        setP("noise_level", 0.18f);
+        setP("noise_tone", 0.7f);
         break;
     case 25: // deathstep: metal oscuro con LFO aleatorio rapido, dos filtros, shift y phaser
         setP("oscA_table", 3);
@@ -1383,6 +1391,10 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pos", 1, 0.3f);
         setMod("oscB_warp1", 0, 0.35f);
         setMod("oscA_fm", 5, 0.4f);
+        setMod("oscA_pitch", 0, 0.05f); // LFO aleatorio mueve el tono unos 2 semitonos: inestable, sucio
+        setP("noise_type", 5); // digital: aspereza de bits
+        setP("noise_level", 0.12f);
+        setP("noise_tone", 0.8f);
         break;
     case 26: // screech: tabla chirriante, paso de banda que sube y baja, flanger y delay corto
         setP("oscA_table", 5);
@@ -1422,6 +1434,10 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pos", 0, 0.25f);
         setMod("oscB_pos", 1, 0.3f);
         setMod("flt1_res", 5, 0.25f);
+        setMod("oscA_pitch", 1, 0.04f);
+        setP("noise_type", 3); // azul: aire en los agudos del screech
+        setP("noise_level", 0.1f);
+        setP("noise_tone", 0.9f);
         break;
     case 27: // riddim: patron repetido; gate cuadrado a 1/8, segundo LFO en la forma de onda, Sub con RBass
         setP("oscA_table", 19);
@@ -1459,6 +1475,9 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscB_pos", 1, 0.4f);
         setMod("flt1_res", 4, 0.15f);
         setMod("fx_dist_drive", 5, 0.3f);
+        setP("noise_type", 1);
+        setP("noise_level", 0.08f);
+        setP("noise_tone", 0.5f);
         break;
     case 28: // growl con FM: el indice se mueve con un LFO triangular, vocal movida por LFO 2, reverb corto
         setP("oscA_table", 13);
@@ -1493,6 +1512,9 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_fm", 0, 0.45f);
         setMod("flt1_vowel", 1, 0.4f);
         setMod("oscB_fm", 6, 0.3f);
+        setP("noise_type", 7); // viento
+        setP("noise_level", 0.1f);
+        setP("noise_tone", 0.6f);
         break;
     case 29: // cuchilla: sincronia dura brillante, filtro peine, shift y flanger
         setP("oscA_table", 16);
@@ -1528,6 +1550,10 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_warp1", 0, 0.3f);
         setMod("oscB_pos", 1, 0.25f);
         setMod("fx_shift_hz", 5, 0.3f);
+        setMod("oscA_pitch", 0, 0.1f); // sierra que cae: sirena de unos 5 semitonos
+        setP("noise_type", 6); // metalico
+        setP("noise_level", 0.1f);
+        setP("noise_tone", 0.85f);
         break;
     case 30: // vocal: filtro de formantes con la vocal moviendose, chorus y delay
         setP("oscA_table", 2);
@@ -1562,6 +1588,9 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_vowel", 0, 0.7f);
         setMod("oscA_pos", 1, 0.3f);
         setMod("flt1_cutoff", 5, 0.3f);
+        setP("noise_type", 4); // crujido de vinilo
+        setP("noise_level", 0.12f);
+        setP("noise_tone", 0.7f);
         break;
     case 31: // medio profundo: dominado por el Sub con RBass, poca distorsion, EQ y reverb en la cola
         setP("oscA_table", 0);
@@ -1591,6 +1620,9 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 0, 0.5f);
         setMod("oscA_pos", 3, 0.2f);
         setMod("flt1_res", 4, 0.2f);
+        setP("noise_type", 2); // marron: grave suave de relleno
+        setP("noise_level", 0.1f);
+        setP("noise_tone", 0.3f);
         break;
     default: // caída de sub con glide
         setP("oscA_level", 0.3f);

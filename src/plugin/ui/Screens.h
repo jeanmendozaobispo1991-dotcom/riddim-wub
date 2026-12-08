@@ -156,7 +156,7 @@ private:
 };
 
 // ---------------------------------------------------------------- Pantalla OSC (osciladores + filtros)
-class OscPage : public juce::Component
+class OscPage : public juce::Component, private juce::Timer
 {
 public:
     explicit OscPage(RiddimWubProcessor& p)
@@ -199,6 +199,28 @@ public:
         kNoiseTone.attach(apvts, "noise_tone", pct);
         for (auto* k : {&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone})
             sub.addAndMakeVisible(*k);
+        noiseTypeId_ = "noise_type";
+        noiseType.setTooltip(U("Tipo de ruido: blanco, rosa, marrón, azul, crujido de vinilo, digital, metálico o viento. Se mezcla con el mando Ruido"));
+        noiseType.onClick = [this, &apvts] {
+            juce::PopupMenu m;
+            const int cur = juce::roundToInt(apvts.getRawParameterValue(noiseTypeId_)->load());
+            for (int i = 0; i < rdw::NoiseSource::kTypes; ++i)
+                m.addItem(i + 1, U(rdw::NoiseSource::typeName(i)), true, i == cur);
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&noiseType), [this, &apvts](int r) {
+                if (r > 0)
+                    if (auto* q = apvts.getParameter(noiseTypeId_))
+                    {
+                        q->beginChangeGesture();
+                        q->setValueNotifyingHost(q->convertTo0to1(float(r - 1)));
+                        q->endChangeGesture();
+                        updateNoiseText();
+                    }
+            });
+        };
+        noiseApvts_ = &apvts;
+        sub.addAndMakeVisible(noiseType);
+        updateNoiseText();
+        startTimerHz(8);
         addAndMakeVisible(f1);
         addAndMakeVisible(f2);
         f1.addAndMakeVisible(subDirect);
@@ -225,6 +247,8 @@ public:
             subShape.setBounds(row);
         }
         s.removeFromTop(1);
+        noiseType.setBounds(s.removeFromTop(22).reduced(0, 0));
+        s.removeFromTop(1);
         spreadRow({&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone}, s.removeFromTop(74));
         s.removeFromTop(4);
         {
@@ -246,6 +270,20 @@ public:
     }
 
 private:
+    void timerCallback() override { updateNoiseText(); }
+    void updateNoiseText()
+    {
+        if (noiseApvts_ == nullptr)
+            return;
+        const int t = juce::roundToInt(noiseApvts_->getRawParameterValue(noiseTypeId_)->load());
+        const auto text = U("Ruido:  ") + U(rdw::NoiseSource::typeName(t)) + U("   ▾");
+        if (noiseType.getButtonText() != text)
+            noiseType.setButtonText(text);
+    }
+
+    juce::TextButton noiseType;
+    juce::String noiseTypeId_;
+    juce::AudioProcessorValueTreeState* noiseApvts_ = nullptr;
     OscPanel oscA, oscB;
     Panel sub;
     ShapeView subView, noiseView;

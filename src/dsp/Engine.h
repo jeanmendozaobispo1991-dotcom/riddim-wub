@@ -1,6 +1,7 @@
 #pragma once
 // Motor monofónico (fases 1-2): Osc A y Osc B (wavetable con unison), Sub, Ruido, mezclador con pan, ADSR y glide.
 // C++ puro, sin JUCE. En el hilo de audio no reserva memoria ni usa bloqueos.
+#include "NoiseSource.h"
 #include "Envelope.h"
 #include "Filter.h"
 #include "Fx.h"
@@ -39,6 +40,7 @@ struct Params
     float blend = 0.7f;     // 0..1 volumen de las voces laterales
     float spreadA = 0.6f, spreadB = 0.6f; // 0..1 apertura estéreo de las voces del unison
     float warpA1 = 0.0f, warpA2 = 0.0f; // 0..1 Bend y Sync
+    float pitchA = 0.0f, pitchB = 0.0f; // semitonos extra (modulables: caída de tono, sirenas)
     float fmA = 0.0f, fmB = 0.0f;       // 0..1 FM: B modula la fase de A (fmA) y A la de B (fmB)
     OscTune tuneA;
 
@@ -57,6 +59,7 @@ struct Params
     int subShape = 0;       // 0..7, ver SubWave.h
     float noiseLevel = 0.0f;
     float noiseTone = 0.6f; // 0 oscuro .. 1 blanco
+    int noiseType = 0;      // 0..7 (ver NoiseSource)
 
     // Mezclador: orden A, B, Sub, Ruido
     std::array<float, 4> pan{{0.0f, 0.0f, 0.0f, 0.0f}}; // -1 izquierda .. 1 derecha
@@ -265,6 +268,7 @@ public:
         p_ = initial; // los suavizados arrancan en estos valores: sin fundido al cargar
         sr_ = std::max(8000.0, sampleRate);
         invSr_ = 1.0 / sr_;
+        noiseSrc_.prepare(sr_);
         limRel_ = float(1.0 - std::exp(-1.0 / (0.09 * sr_)));
         tabStep_ = float(1.0 / (0.005 * sr_));
         tabA_ = p_.tableA;
@@ -272,7 +276,7 @@ public:
         gTabA_ = gTabB_ = 1.0f;
         env_.prepare(sr_);
         subBass_.prepare(sr_);
-        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_, &fmA_, &fmB_})
+        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_, &fmA_, &fmB_, &pitA_, &pitB_})
             sm->prepare(sr_);
         for (auto& sm : pan_)
             sm.prepare(sr_);
@@ -286,6 +290,8 @@ public:
         wA2_.snap(p_.warpA2);
         wB1_.snap(p_.warpB1);
         wB2_.snap(p_.warpB2);
+        pitA_.snap(p_.pitchA);
+        pitB_.snap(p_.pitchB);
         fmA_.snap(p_.fmA);
         fmB_.snap(p_.fmB);
         lvA_.snap(target(0, p_.oscLevel));
@@ -304,6 +310,7 @@ public:
         filt2_.snapCutoff();
         rng_ = Rng{};
         noiseLp_ = 0.0f;
+        noiseSrc_.reset();
         resetOscs();
         allNotesOff();
         env_.reset();
@@ -320,6 +327,8 @@ public:
         wA2_.setTarget(p.warpA2);
         wB1_.setTarget(p.warpB1);
         wB2_.setTarget(p.warpB2);
+        pitA_.setTarget(std::clamp(p.pitchA, -48.0f, 48.0f));
+        pitB_.setTarget(std::clamp(p.pitchB, -48.0f, 48.0f));
         fmA_.setTarget(p.fmA);
         fmB_.setTarget(p.fmB);
         lvA_.setTarget(target(0, p.oscLevel));
@@ -454,17 +463,20 @@ private:
                 // FM: el índice crece con el cuadrado del mando (de suave a muy metálico). La modulante es la
                 // salida de la otra oscilador antes de su nivel, así que puede estar a 0 y seguir modulando
                 const float fa = fmA_.next(), fb = fmB_.next();
+                const float ptA = pitA_.next(), ptB = pitB_.next();
+                const double mulA = tuneA_ * (std::abs(ptA) > 1.0e-4f ? std::exp2(double(ptA) / 12.0) : 1.0);
+                const double mulB = tuneB_ * (std::abs(ptB) > 1.0e-4f ? std::exp2(double(ptB) / 12.0) : 1.0);
                 const float fmDepthA = 5.0f * fa * fa, fmDepthB = 5.0f * fb * fb;
                 float rawB = 0.0f;
                 if (!lvB_.silent() || fa > 0.0005f)
                 {
-                    rawB = gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * tuneB_, 0.49), pb, b1, b2, fb > 0.0005f ? fmDepthB : 0.0f, prevRawA_);
+                    rawB = gTabB_ * unisonB_.process(bank_, tabB_, std::min(inc * mulB, 0.49), pb, b1, b2, fb > 0.0005f ? fmDepthB : 0.0f, prevRawA_);
                     sb = lb * rawB;
                     sbR = lb * gTabB_ * unisonB_.right();
                 }
                 if (!lvA_.silent() || fb > 0.0005f)
                 {
-                    const float rawA = gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * tuneA_, 0.49), pa, a1, a2, fa > 0.0005f ? fmDepthA : 0.0f, rawB);
+                    const float rawA = gTabA_ * unisonA_.process(bank_, tabA_, std::min(inc * mulA, 0.49), pa, a1, a2, fa > 0.0005f ? fmDepthA : 0.0f, rawB);
                     sa = la * rawA;
                     saR = la * gTabA_ * unisonA_.right();
                     prevRawA_ = rawA;
@@ -478,7 +490,7 @@ private:
                     subPhase_ -= 1.0;
                 if (!lvN_.silent())
                 {
-                    noiseLp_ += noiseCoef_ * (0.5f * rng_.nextBipolar() - noiseLp_);
+                    noiseLp_ += noiseCoef_ * (noiseSrc_.process(p_.noiseType, 0.5f * rng_.nextBipolar()) - noiseLp_);
                     sn = ln * noiseLp_ * noiseGain_;
                 }
 
@@ -634,7 +646,7 @@ private:
     std::array<float, kChunk> mainL_{}, mainR_{}, subL_{}, subR_{}, tmpL_{}, tmpR_{}, scratchR_{};
     UnisonOsc unisonA_, unisonB_;
     Adsr env_;
-    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_, fmA_, fmB_;
+    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_, fmA_, fmB_, pitA_, pitB_;
     float prevRawA_ = 0.0f; // salida de A en la muestra anterior (modulante de B)
     std::array<Smoother, 4> pan_, vol_;
     Params p_;
@@ -645,6 +657,7 @@ private:
     double tuneA_ = 1.0, tuneB_ = 1.0, subMul_ = 0.5;
     double subPhase_ = 0.0;
     SubBass subBass_;
+    NoiseSource noiseSrc_;
     float noiseLp_ = 0.0f, noiseCoef_ = 1.0f, noiseGain_ = 1.0f;
     float velGain_ = 1.0f;
     float dcXl_ = 0.0f, dcYl_ = 0.0f, dcXr_ = 0.0f, dcYr_ = 0.0f;
