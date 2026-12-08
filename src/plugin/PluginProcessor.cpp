@@ -165,6 +165,15 @@ rdw::Params RiddimWubProcessor::toParams(const float* v) const noexcept
     p.noiseLevel = v[pid::noise_level];
     p.noiseTone = v[pid::noise_tone];
     p.noiseType = I(pid::noise_type);
+    p.shotLevel = v[pid::shot_level];
+    p.shotDrop = v[pid::shot_drop];
+    p.shotTime = v[pid::shot_time];
+    p.shotBody = v[pid::shot_body];
+    p.shotClick = v[pid::shot_click];
+    p.shotHard = v[pid::shot_hard];
+    p.shotOct = I(pid::shot_oct);
+    p.shotClickMs = v[pid::shot_clicktime];
+    p.pitchSub = v[pid::sub_pitch];
     for (int k = 0; k < 4; ++k)
     {
         p.pan[size_t(k)] = v[pid::mix_pan_a + k];
@@ -1333,59 +1342,59 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_fm", 3, 0.5f);
         break;
     // ---- tearout (referencias: MARAUDA y Nimda, a partir de descripciones de su sonido)
-    case 24: // disparo seco: el indice de FM y el filtro caen rapido con la envolvente; Sub limpio con RBass
+    case 24: // machine gun (referencia: loop de machine gun bass): sub dominante cuyo tono salta ~5 st a ~22 Hz, rafaga brillante que cae, muy comprimido
         setP("oscA_table", 27);
-        setP("oscA_pos", 0.4f);
+        setP("oscA_pos", 0.35f);
         setP("oscA_voices", 2);
         setP("oscA_detune", 0.15f);
-        setP("oscA_warp1", 0.2f);
+        setP("oscA_level", 0.05f);
+        setP("oscA_fm", 0.3f);
         setP("oscB_table", 7);
-        setP("oscB_pos", 0.0f);
         setP("oscB_level", 0.0f);
-        setP("oscB_semi", 7);
-        setP("oscA_fm", 0.4f);
-        setP("sub_level", 0.7f);
-        setP("sub_dry", 1);
-        setP("sub_rb_on", 1);
-        setP("sub_rb_freq", 80.0f);
-        setP("sub_rb_int", 3.0f);
-        setP("amp_decay_ms", 190.0f);
-        setP("amp_sustain", 0.25f);
-        setP("amp_release_ms", 30.0f);
-        setP("menv_decay_ms", 110.0f);
+        setP("sub_level", 1.0f);
+        setP("sub_octave", 0);
+        setP("sub_dry", 0);
+        setP("amp_attack_ms", 0.0f);
+        setP("amp_decay_ms", 1500.0f);
+        setP("amp_sustain", 1.0f);
+        setP("amp_release_ms", 25.0f);
+        setP("menv_decay_ms", 350.0f);
         setP("menv_sustain", 0.0f);
         setP("flt1_on", 1);
         setP("flt1_type", 1);
-        setP("flt1_cutoff", 900.0f);
-        setP("flt1_res", 0.3f);
-        setP("flt1_drive", 0.3f);
-        setP("fx_dist_on", 1);
+        setP("flt1_cutoff", 160.0f);
+        setP("flt1_res", 0.2f);
+        setP("lfo1_div", 5);
+        fillShapePreset(0, 4);
+        setP("shot_level", 1.0f);
+        setP("shot_drop", 2.0f);
+        setP("shot_time", 25.0f);
+        setP("shot_body", 90.0f);
+        setP("shot_click", 1.0f);
+        setP("shot_clicktime", 100.0f);
+        setP("shot_hard", 0.7f);
+        setP("fx_dist_on", 0);
         setP("fx_dist_mode", 2);
-        setP("fx_dist_drive", 0.65f);
-        setP("fx_eq_on", 1);
-        setP("fx_eq_low", -2.0f);
-        setP("fx_eq_mid", 3.0f);
-        setP("fx_eq_midfreq", 1800.0f);
-        setP("fx_ott_on", 1);
-        setP("fx_ott_depth", 0.55f);
-        setMod("oscA_fm", 3, 0.6f);
-        setMod("flt1_cutoff", 3, 0.5f);
-        setMod("oscA_fm", 4, 0.2f);
-        setMod("oscA_warp1", 6, 0.4f);
-        setMod("oscA_pitch", 3, 0.25f); // empieza una octava arriba y cae con la envolvente: el "disparo"
-        setMod("oscB_pitch", 3, 0.12f);
-        setP("noise_type", 1); // ruido rosa corto: el "clac" del disparo
-        setP("noise_level", 0.18f);
-        setP("noise_tone", 0.7f);
-        setP("fx_mb_on", 1);
-        setP("fx_mb_mode", 2);
-        setP("fx_mb_low", 0.0f);
-        setP("fx_mb_mid", 0.55f);
-        setP("fx_mb_high", 0.45f);
+        setP("fx_dist_drive", 0.85f);
         setP("fx_clip_on", 1);
         setP("fx_clip_type", 0);
-        setP("fx_clip_drive", 0.25f);
-        setP("fx_clip_ceil", -1.5f);
+        setP("fx_clip_drive", 0.5f);
+        setP("fx_clip_ceil", -0.5f);
+        setP("fx_ott_on", 1);
+        setP("fx_ott_depth", 0.5f);
+        setP("fx_flt_on", 1); // filtro FX DESPUES del clipper: el recorte genera armonicos y este los cierra con la envolvente
+        setP("fx_flt_type", 1);
+        setP("fx_flt_cutoff", 3600.0f);
+        setP("fx_flt_res", 0.1f);
+        {
+            const int o[RiddimWubProcessor::kFxCount] = {0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 3};
+            for (int i = 0; i < kFxCount; ++i)
+                order_[size_t(i)].store(o[i]);
+        }
+        setMod("fx_flt_cutoff", 3, 0.6f);
+        setMod("sub_pitch", 0, 0.052f);   // LFO cuadrado rapido: el "rat-tat" del machine gun
+        setMod("oscA_pitch", 0, 0.052f);
+        setMod("flt1_cutoff", 3, 0.45f);  // la envolvente abre el filtro al inicio y lo cierra
         break;
     case 25: // deathstep: metal oscuro con LFO aleatorio rapido, dos filtros, shift y phaser
         setP("oscA_table", 3);

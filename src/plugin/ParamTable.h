@@ -196,4 +196,13 @@
     X(fx_clip_drive, "Clipper Drive", 'F', 0.0f, 1.0f, 0.4f, 1.0f, 0.0f, "", true) \
     X(fx_clip_ceil, "Clipper Techo", 'F', -12.0f, 0.0f, -1.0f, 1.0f, 0.1f, " dB", true) \
     X(fx_clip_type, "Clipper Tipo", 'I', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
-    X(fx_clip_mix, "Clipper Mezcla", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true)
+    X(fx_clip_mix, "Clipper Mezcla", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
+    X(shot_level, "Disparo Nivel", 'F', 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, "", true) \
+    X(shot_drop, "Disparo Caida", 'F', 0.0f, 6.0f, 3.0f, 1.0f, 0.01f, " oct", true) \
+    X(shot_time, "Disparo Tiempo", 'F', 3.0f, 300.0f, 45.0f, 0.4f, 0.1f, " ms", false) \
+    X(shot_body, "Disparo Cuerpo", 'F', 20.0f, 600.0f, 140.0f, 0.4f, 1.0f, " ms", false) \
+    X(shot_click, "Disparo Click", 'F', 0.0f, 1.0f, 0.35f, 1.0f, 0.0f, "", true) \
+    X(shot_hard, "Disparo Dureza", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
+    X(shot_oct, "Disparo Octava", 'I', -3.0f, 2.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(shot_clicktime, "Disparo Click duracion", 'F', 1.0f, 300.0f, 25.0f, 0.4f, 0.1f, " ms", false) \
+    X(sub_pitch, "Sub Pitch (mod)", 'F', -24.0f, 24.0f, 0.0f, 1.0f, 0.01f, " st", true)

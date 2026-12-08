@@ -36,7 +36,17 @@ namespace fxdetail {
 struct Slew
 {
     float cur = 0.0f, tgt = 0.0f, d = 0.0f;
-    void set(float t) noexcept { tgt = t; }
+    bool init = false;
+    // la primera vez salta directo al valor: así un efecto recién creado no arranca desde 0 (pico en la primera nota)
+    void set(float t) noexcept
+    {
+        tgt = t;
+        if (!init)
+        {
+            cur = t;
+            init = true;
+        }
+    }
     void snap(float t) noexcept { cur = tgt = t; }
     void begin(int n) noexcept { d = (tgt - cur) / float(std::max(n, 1)); }
     float next() noexcept

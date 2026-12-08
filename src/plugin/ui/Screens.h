@@ -70,8 +70,31 @@ public:
           b(p.apvts, "OSC B", col::pink, "oscB_level", "mix_pan_b", "mix_mute_b", "mix_vol_b"),
           s(p.apvts, "SUB", col::cyan, "sub_level", "mix_pan_sub", "mix_mute_sub", "mix_vol_sub"),
           n(p.apvts, "RUIDO", col::grey, "noise_level", "mix_pan_noise", "mix_mute_noise", "mix_vol_noise"),
+          gun(U("DISPARO (capa de golpe para gun bass)"), col::orange),
+          kGunLevel("Nivel", col::orange), kGunDrop("Caída", col::orange), kGunTime("Tiempo", col::orange), kGunBody("Cuerpo", col::orange),
+          kGunClick("Click", col::orange), kGunClickMs("Largo", col::orange), kGunHard("Dureza", col::orange), kGunOct("Octava", col::orange),
           monitor(U("MONITOR DE SALIDA"), col::pink), view(p)
     {
+        const auto pct = [](double v) { return juce::String(juce::roundToInt(v * 100.0)) + "%"; };
+        kGunLevel.attach(p.apvts, "shot_level", pct);
+        kGunDrop.attach(p.apvts, "shot_drop", [](double v) { return juce::String(v, 1) + " oct"; });
+        kGunTime.attach(p.apvts, "shot_time", [](double v) { return juce::String(v, 0) + " ms"; });
+        kGunBody.attach(p.apvts, "shot_body", [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; });
+        kGunClick.attach(p.apvts, "shot_click", pct);
+        kGunClickMs.attach(p.apvts, "shot_clicktime", [](double v) { return juce::String(v, 0) + " ms"; });
+        kGunClickMs.slider().setTooltip(U("Duración de la ráfaga de ruido brillante del inicio: pocos ms es un chasquido, 100 ms o más es el rugido brillante que cae"));
+        kGunHard.attach(p.apvts, "shot_hard", pct);
+        kGunOct.attach(p.apvts, "shot_oct", [](double v) { return (v > 0 ? "+" : "") + juce::String(juce::roundToInt(v)); });
+        kGunLevel.slider().setTooltip(U("Volumen de la capa de disparo: un seno que cae de tono muy rápido al empezar cada nota, con un golpe de ruido. Se mezcla antes de los efectos"));
+        kGunDrop.slider().setTooltip(U("Cuántas octavas por encima de la nota empieza el disparo antes de caer hasta ella"));
+        kGunTime.slider().setTooltip(U("Rapidez de la caída de tono: pocos ms suenan a golpe seco, más ms a láser"));
+        kGunBody.slider().setTooltip(U("Cuánto dura el cuerpo del disparo"));
+        kGunClick.slider().setTooltip(U("Golpe de ruido al inicio, el \"clac\" del disparo"));
+        kGunHard.slider().setTooltip(U("De seno limpio a casi cuadrada: más dureza, más armónicos"));
+        kGunOct.slider().setTooltip(U("Registro del disparo respecto a la nota: bajarlo da un golpe más grave"));
+        addAndMakeVisible(gun);
+        for (auto* k : {&kGunLevel, &kGunDrop, &kGunTime, &kGunBody, &kGunClick, &kGunClickMs, &kGunHard, &kGunOct})
+            gun.addAndMakeVisible(*k);
         addAndMakeVisible(mixer);
         for (auto* c : {&a, &b, &s, &n})
             mixer.addAndMakeVisible(*c);
@@ -84,7 +107,15 @@ public:
         auto r = getLocalBounds();
         mixer.setBounds(r.removeFromTop(250));
         r.removeFromTop(12);
+        gun.setBounds(r.removeFromTop(124));
+        r.removeFromTop(12);
         monitor.setBounds(r);
+        {
+            auto gi = gun.inner();
+            const int kw = gi.getWidth() / 8;
+            for (auto* k : {&kGunLevel, &kGunDrop, &kGunTime, &kGunBody, &kGunClick, &kGunClickMs, &kGunHard, &kGunOct})
+                k->setBounds(gi.removeFromLeft(kw));
+        }
         view.setBounds(monitor.inner());
 
         auto in = mixer.inner();
@@ -99,6 +130,8 @@ public:
 private:
     Panel mixer;
     MixStrip a, b, s, n;
+    Panel gun;
+    Knob kGunLevel, kGunDrop, kGunTime, kGunBody, kGunClick, kGunClickMs, kGunHard, kGunOct;
     Panel monitor;
     MonitorView view;
 };
@@ -162,7 +195,7 @@ public:
     explicit OscPage(RiddimWubProcessor& p)
         : oscA(p.apvts, "oscA", "OSC A", col::teal), oscB(p.apvts, "oscB", "OSC B", col::pink),
           sub("SUB + RUIDO", col::cyan), subView(ShapeView::SubSine, col::cyan),
-          noiseView(ShapeView::Noise, col::grey), subShape(p.apvts, col::cyan), kSubLevel("Sub", col::cyan), kSubOct("Octava", col::cyan),
+          noiseView(ShapeView::Noise, col::grey), subShape(p.apvts, col::cyan), kSubLevel("Sub", col::cyan), kSubOct("Octava", col::cyan), kSubPitch("Pitch", col::cyan),
           kNoiseLevel("Ruido", col::grey), kNoiseTone("Tono", col::grey),
           f1(p, "flt1", "FILTRO 1", col::teal), f2(p, "flt2", "FILTRO 2", col::pink),
           subDirect(p.apvts, "sub_direct", "SUB DIRECTO"), subDry(p.apvts, "sub_dry", "LIMPIO"), rbOn(p.apvts, "sub_rb_on", "RBASS"), rbOrig(p.apvts, "sub_rb_orig", "ORIG"),
@@ -195,9 +228,12 @@ public:
             return o == 0 ? juce::String("0 oct") : (o > 0 ? juce::String("+") : juce::String()) + juce::String(o) + " oct";
         });
         kSubOct.slider().setDoubleClickReturnValue(true, -1.0);
+        kSubPitch.attach(apvts, "sub_pitch", [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " st"; });
+        kSubPitch.slider().setDoubleClickReturnValue(true, 0.0);
+        kSubPitch.slider().setTooltip(U("Pitch del Sub en semitonos, pensado para modular: un LFO cuadrado rápido da el efecto machine gun, una envolvente da caídas de tono"));
         kNoiseLevel.attach(apvts, "noise_level", pct);
         kNoiseTone.attach(apvts, "noise_tone", pct);
-        for (auto* k : {&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone})
+        for (auto* k : {&kSubLevel, &kSubOct, &kSubPitch, &kNoiseLevel, &kNoiseTone})
             sub.addAndMakeVisible(*k);
         noiseTypeId_ = "noise_type";
         noiseType.setTooltip(U("Tipo de ruido: blanco, rosa, marrón, azul, crujido de vinilo, digital, metálico o viento. Se mezcla con el mando Ruido"));
@@ -249,7 +285,7 @@ public:
         s.removeFromTop(1);
         noiseType.setBounds(s.removeFromTop(22).reduced(0, 0));
         s.removeFromTop(1);
-        spreadRow({&kSubLevel, &kSubOct, &kNoiseLevel, &kNoiseTone}, s.removeFromTop(74));
+        spreadRow({&kSubLevel, &kSubOct, &kSubPitch, &kNoiseLevel, &kNoiseTone}, s.removeFromTop(74));
         s.removeFromTop(4);
         {
             // RBass: encendido y Original, y debajo las perillas Freq / Intensidad / Salida
@@ -288,7 +324,7 @@ private:
     Panel sub;
     ShapeView subView, noiseView;
     SubShapePicker subShape;
-    Knob kSubLevel, kSubOct, kNoiseLevel, kNoiseTone;
+    Knob kSubLevel, kSubOct, kSubPitch, kNoiseLevel, kNoiseTone;
     FilterPanel f1, f2;
     ToggleBtn subDirect, subDry, rbOn, rbOrig, parallel;
     Knob kRbFreq, kRbInt, kRbGain;

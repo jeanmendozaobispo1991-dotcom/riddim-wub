@@ -1,6 +1,7 @@
 #pragma once
 // Motor monofónico (fases 1-2): Osc A y Osc B (wavetable con unison), Sub, Ruido, mezclador con pan, ADSR y glide.
 // C++ puro, sin JUCE. En el hilo de audio no reserva memoria ni usa bloqueos.
+#include "GunShot.h"
 #include "NoiseSource.h"
 #include "Envelope.h"
 #include "Filter.h"
@@ -60,6 +61,9 @@ struct Params
     float noiseLevel = 0.0f;
     float noiseTone = 0.6f; // 0 oscuro .. 1 blanco
     int noiseType = 0;      // 0..7 (ver NoiseSource)
+    float shotLevel = 0.0f, shotDrop = 3.0f, shotTime = 45.0f, shotBody = 140.0f, shotClick = 0.35f, shotHard = 0.5f, shotClickMs = 25.0f; // capa de disparo
+    float pitchSub = 0.0f; // semitonos extra del Sub (modulable)
+    int shotOct = 0;
 
     // Mezclador: orden A, B, Sub, Ruido
     std::array<float, 4> pan{{0.0f, 0.0f, 0.0f, 0.0f}}; // -1 izquierda .. 1 derecha
@@ -83,7 +87,7 @@ struct Params
 class Smoother
 {
 public:
-    void prepare(double sampleRate) noexcept { coef_ = float(1.0 - std::exp(-1.0 / (0.005 * sampleRate))); }
+    void prepare(double sampleRate, double ms = 5.0) noexcept { coef_ = float(1.0 - std::exp(-1.0 / (0.001 * ms * sampleRate))); }
     void snap(float v) noexcept { value_ = target_ = v; }
     void setTarget(float v) noexcept { target_ = v; }
     float next() noexcept
@@ -269,6 +273,8 @@ public:
         sr_ = std::max(8000.0, sampleRate);
         invSr_ = 1.0 / sr_;
         noiseSrc_.prepare(sr_);
+        dcR_ = float(1.0 - 6.283185307179586 * 5.0 / sr_); // filtro de continua a ~5 Hz: no toca la fundamental del sub
+        shot_.prepare(sr_);
         limRel_ = float(1.0 - std::exp(-1.0 / (0.09 * sr_)));
         tabStep_ = float(1.0 / (0.005 * sr_));
         tabA_ = p_.tableA;
@@ -276,8 +282,10 @@ public:
         gTabA_ = gTabB_ = 1.0f;
         env_.prepare(sr_);
         subBass_.prepare(sr_);
-        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_, &fmA_, &fmB_, &pitA_, &pitB_})
+        for (auto* sm : {&master_, &posA_, &posB_, &lvA_, &lvB_, &lvS_, &lvN_, &wA1_, &wA2_, &wB1_, &wB2_, &fmA_, &fmB_, &lvShot_})
             sm->prepare(sr_);
+        for (auto* sm : {&pitA_, &pitB_, &pitS_})
+            sm->prepare(sr_, 1.0); // el pitch se mueve rápido: así los saltos de un LFO cuadrado no se redondean
         for (auto& sm : pan_)
             sm.prepare(sr_);
         for (auto& sm : vol_)
@@ -291,7 +299,9 @@ public:
         wB1_.snap(p_.warpB1);
         wB2_.snap(p_.warpB2);
         pitA_.snap(p_.pitchA);
+        lvShot_.snap(p_.shotLevel);
         pitB_.snap(p_.pitchB);
+        pitS_.snap(p_.pitchSub);
         fmA_.snap(p_.fmA);
         fmB_.snap(p_.fmB);
         lvA_.snap(target(0, p_.oscLevel));
@@ -313,6 +323,7 @@ public:
         noiseSrc_.reset();
         resetOscs();
         allNotesOff();
+        shot_.stop();
         env_.reset();
         dcXl_ = dcYl_ = dcXr_ = dcYr_ = 0.0f;
     }
@@ -328,7 +339,9 @@ public:
         wB1_.setTarget(p.warpB1);
         wB2_.setTarget(p.warpB2);
         pitA_.setTarget(std::clamp(p.pitchA, -48.0f, 48.0f));
+        lvShot_.setTarget(p.shotLevel);
         pitB_.setTarget(std::clamp(p.pitchB, -48.0f, 48.0f));
+        pitS_.setTarget(std::clamp(p.pitchSub, -48.0f, 48.0f));
         fmA_.setTarget(p.fmA);
         fmB_.setTarget(p.fmB);
         lvA_.setTarget(target(0, p.oscLevel));
@@ -384,6 +397,8 @@ public:
             subBass_.reset();
             prevRawA_ = 0.0f;
             env_.gateOn();
+            if (p_.shotLevel > 0.0005f)
+                shot_.trigger(440.0 * std::exp2((double(note) + 12.0 * double(std::clamp(p_.shotOct, -3, 2)) - 69.0) / 12.0), velocity);
         }
     }
 
@@ -429,7 +444,7 @@ private:
     void renderChunk(float* left, float* right, int n) noexcept
     {
         constexpr float kMixScale = 0.48f; // +4 dB sobre antes; el limitador de salida protege los picos
-        const bool voice = env_.isActive();
+        const bool voice = env_.isActive() || shot_.active();
         const bool fxLive = fx_ && !fx_->idle();
         bool subHeld = false;
 
@@ -463,7 +478,8 @@ private:
                 // FM: el índice crece con el cuadrado del mando (de suave a muy metálico). La modulante es la
                 // salida de la otra oscilador antes de su nivel, así que puede estar a 0 y seguir modulando
                 const float fa = fmA_.next(), fb = fmB_.next();
-                const float ptA = pitA_.next(), ptB = pitB_.next();
+                const float ptA = pitA_.next(), ptB = pitB_.next(), ptS = pitS_.next();
+                const double subInc = std::min(inc * subMul_ * (std::abs(ptS) > 1.0e-4f ? std::exp2(double(ptS) / 12.0) : 1.0), 0.45);
                 const double mulA = tuneA_ * (std::abs(ptA) > 1.0e-4f ? std::exp2(double(ptA) / 12.0) : 1.0);
                 const double mulB = tuneB_ * (std::abs(ptB) > 1.0e-4f ? std::exp2(double(ptB) / 12.0) : 1.0);
                 const float fmDepthA = 5.0f * fa * fa, fmDepthB = 5.0f * fb * fb;
@@ -482,10 +498,10 @@ private:
                     prevRawA_ = rawA;
                 }
                 if (!lvS_.silent())
-                    ss = ls * subWave(p_.subShape, subPhase_, std::min(inc * subMul_, 0.45));
+                    ss = ls * subWave(p_.subShape, subPhase_, subInc);
                 if (p_.subBass.on || !lvS_.silent())
                     ss = subBass_.process(ss);
-                subPhase_ += std::min(inc * subMul_, 0.45);
+                subPhase_ += subInc;
                 if (subPhase_ >= 1.0)
                     subPhase_ -= 1.0;
                 if (!lvN_.silent())
@@ -546,8 +562,9 @@ private:
             }
             for (int i = 0; i < n; ++i)
             {
-                left[i] = mainL_[size_t(i)] + (p_.subDry ? 0.0f : subL_[size_t(i)]);
-                right[i] = mainR_[size_t(i)] + (p_.subDry ? 0.0f : subR_[size_t(i)]);
+                const float sh = shot_.active() ? shot_.process(p_.shotDrop, p_.shotTime, p_.shotBody, p_.shotClick, p_.shotHard, p_.shotClickMs) * lvShot_.next() * kMixScale : 0.0f;
+                left[i] = mainL_[size_t(i)] + (p_.subDry ? 0.0f : subL_[size_t(i)]) + sh;
+                right[i] = mainR_[size_t(i)] + (p_.subDry ? 0.0f : subR_[size_t(i)]) + sh;
             }
         }
         else
@@ -577,12 +594,12 @@ private:
             limGain_ = need < limGain_ ? need : limGain_ + (1.0f - limGain_) * limRel_;
             yl *= limGain_;
             yr *= limGain_;
-            left[i] = protect(yl, dcXl_, dcYl_);
-            right[i] = protect(yr, dcXr_, dcYr_);
+            left[i] = protect(yl, dcXl_, dcYl_, dcR_);
+            right[i] = protect(yr, dcXr_, dcYr_, dcR_);
         }
     }
 
-    float limGain_ = 1.0f, limRel_ = 0.0002f;
+    float limGain_ = 1.0f, limRel_ = 0.0002f, dcR_ = 0.9993f;
 
     float target(size_t k, float level) const noexcept { return p_.mute[k] ? 0.0f : level; }
 
@@ -600,9 +617,9 @@ private:
     }
 
     // Filtro de continua y protección final
-    static float protect(float y, float& x1, float& y1) noexcept
+    static float protect(float y, float& x1, float& y1, float r) noexcept
     {
-        const float dc = y - x1 + 0.995f * y1;
+        const float dc = y - x1 + r * y1;
         x1 = y;
         y1 = dc;
         if (!std::isfinite(dc))
@@ -646,7 +663,7 @@ private:
     std::array<float, kChunk> mainL_{}, mainR_{}, subL_{}, subR_{}, tmpL_{}, tmpR_{}, scratchR_{};
     UnisonOsc unisonA_, unisonB_;
     Adsr env_;
-    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_, fmA_, fmB_, pitA_, pitB_;
+    Smoother master_, posA_, posB_, lvA_, lvB_, lvS_, lvN_, wA1_, wA2_, wB1_, wB2_, fmA_, fmB_, pitA_, pitB_, pitS_, lvShot_;
     float prevRawA_ = 0.0f; // salida de A en la muestra anterior (modulante de B)
     std::array<Smoother, 4> pan_, vol_;
     Params p_;
@@ -658,6 +675,7 @@ private:
     double subPhase_ = 0.0;
     SubBass subBass_;
     NoiseSource noiseSrc_;
+    GunShot shot_;
     float noiseLp_ = 0.0f, noiseCoef_ = 1.0f, noiseGain_ = 1.0f;
     float velGain_ = 1.0f;
     float dcXl_ = 0.0f, dcYl_ = 0.0f, dcXr_ = 0.0f, dcYr_ = 0.0f;
