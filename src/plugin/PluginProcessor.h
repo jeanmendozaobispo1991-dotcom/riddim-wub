@@ -138,8 +138,13 @@ public:
     bool shapeFromString(int lfo, const juce::String& text);
 
     // ---- Orden de los efectos
-    std::array<int, 10> getFxOrder() const;
+    static constexpr int kFxCount = rdw::FxParams::kCount;
+    std::array<int, kFxCount> getFxOrder() const;
     void moveFx(int slot, int direction); // intercambia con el vecino (-1 izquierda, +1 derecha)
+    void swapFxSlots(int a, int b);
+    // Efectos "fijados" en la pantalla (bit i = efecto i): se ven aunque estén apagados. Los encendidos se ven siempre
+    int getFxPinned() const noexcept { return fxPinned_.load(); }
+    void setFxPinned(int mask);
 
     // ---- Presets
     juce::StringArray factoryPresetNames() const;
@@ -180,7 +185,8 @@ private:
     std::array<std::array<std::atomic<float>, kShapePoints>, 3> shapes_;
     std::array<std::vector<ShapeNode>, 3> nodes_;
     std::array<bool, 3> nodesValid_{{false, false, false}};
-    std::array<std::atomic<int>, 10> order_;
+    std::array<std::atomic<int>, kFxCount> order_;
+    std::atomic<int> fxPinned_{0};
     std::array<std::atomic<float>, rdw::kNumModSources> live_;
     std::array<std::atomic<float>, 3> livePhase_;
     std::atomic<bool> noteActive_{false};

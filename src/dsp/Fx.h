@@ -23,7 +23,11 @@ struct FxParams
     struct Phaser { bool on = false; float rate = 0.4f, depth = 0.7f, fb = 0.4f, mix = 0.5f; } phaser;
     struct Delay { bool on = false; int div = 3; float fb = 0.4f, mix = 0.3f; bool ping = false; } delay;
     struct Reverb { bool on = false; float size = 0.5f, damp = 0.5f, mix = 0.25f, decay = 0.45f, predelay = 0.1f, diffusion = 0.7f, mod = 0.3f; } reverb;
-    std::array<int, 10> order{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}};
+    struct MbDist { bool on = false; int mode = 1; float low = 0.2f, mid = 0.5f, high = 0.4f, xLow = 150.0f, xHigh = 2500.0f, mix = 1.0f; } mbdist; // drive por banda 0..1
+    struct Crush { bool on = false; float bits = 8.0f, rate = 0.2f, mix = 0.5f; } crush;                                                    // bits 1..16, rate 0..1 (retencion)
+    struct Clip { bool on = false; float drive = 0.4f, ceilDb = -1.0f; int type = 0; float mix = 1.0f; } clip;                             // 0 duro, 1 suave
+    static constexpr int kCount = 13;
+    std::array<int, kCount> order{{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}};
 };
 
 namespace fxdetail {
@@ -973,6 +977,222 @@ private:
 };
 
 // ------------------------------------------------------------------ Rack
+// Distorsión multibanda: tres bandas (Linkwitz-Riley de 4.º orden), cada una con su propio drive y el mismo modo
+class MbDistortion
+{
+public:
+    void prepare(double sr) noexcept
+    {
+        sr_ = sr;
+        reset();
+    }
+    void set(const FxParams::MbDist& p) noexcept
+    {
+        p_ = p;
+        const double xl = std::clamp(double(p.xLow), 40.0, 400.0), xh = std::clamp(double(p.xHigh), 800.0, 8000.0);
+        for (auto& c : ch_)
+        {
+            c.x1.set(xl, sr_);
+            c.x2.set(xh, sr_);
+            c.x3.set(xh, sr_);
+        }
+        const float d[3] = {p.low, p.mid, p.high};
+        for (int b = 0; b < 3; ++b)
+        {
+            FxParams::Dist dp;
+            dp.on = true;
+            dp.mode = p.mode;
+            dp.drive = d[b];
+            dp.mix = std::min(1.0f, d[b] * 25.0f); // con drive 0 la banda pasa limpia
+            dist_[size_t(b)].set(dp);
+        }
+        mix_.set(p.mix);
+    }
+    void reset() noexcept
+    {
+        for (auto& c : ch_)
+        {
+            c.x1.reset();
+            c.x2.reset();
+            c.x3.reset();
+        }
+        for (auto& d : dist_)
+            d.reset();
+    }
+    void process(float* l, float* r, int n) noexcept
+    {
+        for (int off = 0; off < n; off += kChunk)
+        {
+            const int m = std::min(kChunk, n - off);
+            float* io[2] = {l + off, r + off};
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < m; ++i)
+                {
+                    float lo, rest, mid, hi, a, b;
+                    ch_[size_t(c)].x1.split(io[c][i], lo, rest);
+                    ch_[size_t(c)].x2.split(rest, mid, hi);
+                    ch_[size_t(c)].x3.split(lo, a, b); // el grave pasa por el mismo cruce que el resto para que la suma sea plana
+                    band_[0][size_t(c)][size_t(i)] = a + b;
+                    band_[1][size_t(c)][size_t(i)] = mid;
+                    band_[2][size_t(c)][size_t(i)] = hi;
+                    dry_[size_t(c)][size_t(i)] = a + b + mid + hi;
+                }
+            for (int b = 0; b < 3; ++b)
+            {
+                dist_[size_t(b)].process(band_[b][0].data(), band_[b][1].data(), m);
+            }
+            mix_.begin(m);
+            for (int i = 0; i < m; ++i)
+            {
+                const float mx = mix_.next();
+                for (int c = 0; c < 2; ++c)
+                {
+                    const float wet = band_[0][size_t(c)][size_t(i)] + band_[1][size_t(c)][size_t(i)] + band_[2][size_t(c)][size_t(i)];
+                    io[c][i] = dry_[size_t(c)][size_t(i)] * (1.0f - mx) + wet * mx;
+                }
+            }
+            mix_.end();
+        }
+    }
+
+private:
+    static constexpr int kChunk = 256;
+    struct Lr4
+    {
+        fxdetail::LpSvf a, b, c;
+        void set(double fc, double sr) noexcept
+        {
+            a.set(fc, sr);
+            b.set(fc, sr);
+            c.set(fc, sr);
+        }
+        void reset() noexcept
+        {
+            a.reset();
+            b.reset();
+            c.reset();
+        }
+        void split(float x, float& lo, float& hi) noexcept
+        {
+            float l1, h1, unusedL, unusedH;
+            a.both(x, l1, h1);
+            b.both(l1, lo, unusedH);
+            c.both(h1, unusedL, hi);
+        }
+    };
+    struct Ch { Lr4 x1, x2, x3; };
+    double sr_ = 48000.0;
+    FxParams::MbDist p_;
+    std::array<Ch, 2> ch_;
+    std::array<Distortion, 3> dist_;
+    fxdetail::Slew mix_;
+    std::array<std::array<std::array<float, kChunk>, 2>, 3> band_{};
+    std::array<std::array<float, kChunk>, 2> dry_{};
+};
+
+// Bitcrusher: reduce los bits y la frecuencia de muestreo (retención sin interpolar, como los clásicos)
+class Crusher
+{
+public:
+    void set(const FxParams::Crush& p) noexcept
+    {
+        p_ = p;
+        mix_.set(p.mix);
+        const float r = std::clamp(p.rate, 0.0f, 1.0f);
+        hold_ = 1.0 + double(r) * double(r) * 47.0;
+    }
+    void reset() noexcept
+    {
+        phase_ = 1.0;
+        held_ = {};
+    }
+    void process(float* l, float* r, int n) noexcept
+    {
+        float* io[2] = {l, r};
+        mix_.begin(n);
+        const double levels = std::pow(2.0, std::clamp(double(p_.bits), 1.0, 16.0) - 1.0);
+        for (int i = 0; i < n; ++i)
+        {
+            const float m = mix_.next();
+            phase_ += 1.0;
+            if (phase_ >= hold_)
+            {
+                phase_ -= hold_;
+                for (int c = 0; c < 2; ++c)
+                {
+                    const double x = std::clamp(double(io[c][i]), -1.0, 1.0);
+                    held_[size_t(c)] = float(std::floor(x * levels + 0.5) / levels);
+                }
+            }
+            for (int c = 0; c < 2; ++c)
+                io[c][i] = io[c][i] * (1.0f - m) + held_[size_t(c)] * m;
+        }
+        mix_.end();
+    }
+
+private:
+    FxParams::Crush p_;
+    fxdetail::Slew mix_;
+    double hold_ = 1.0, phase_ = 1.0;
+    std::array<float, 2> held_{};
+};
+
+// Clipper: ganancia de entrada, recorte (duro o suave, con antiderivada para no generar alias) y techo de salida
+class Clipper
+{
+public:
+    void set(const FxParams::Clip& p) noexcept
+    {
+        p_ = p;
+        drive_.set(std::pow(10.0f, p.drive * 24.0f / 20.0f));
+        ceil_.set(std::pow(10.0f, std::clamp(p.ceilDb, -12.0f, 0.0f) / 20.0f));
+        mix_.set(p.mix);
+    }
+    void reset() noexcept { st_ = {}; }
+    void process(float* l, float* r, int n) noexcept
+    {
+        float* io[2] = {l, r};
+        drive_.begin(n);
+        ceil_.begin(n);
+        mix_.begin(n);
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = drive_.next(), cl = ceil_.next(), m = mix_.next();
+            for (int c = 0; c < 2; ++c)
+            {
+                const float in = io[c][i];
+                const double x = double(in) * double(g);
+                auto& s = st_[size_t(c)];
+                const double d = x - s.x1;
+                double y;
+                if (p_.type == 1)
+                {
+                    const double F = lnCosh(x);
+                    y = std::abs(d) < 1.0e-5 ? std::tanh(0.5 * (x + s.x1)) : (F - s.f1) / d;
+                    s.f1 = F;
+                }
+                else
+                {
+                    const double F = fxdetail::clipF(x);
+                    y = std::abs(d) < 1.0e-5 ? fxdetail::clipG(0.5 * (x + s.x1)) : (F - s.f1) / d;
+                    s.f1 = F;
+                }
+                s.x1 = x;
+                io[c][i] = in * (1.0f - m) + float(y) * cl * m;
+            }
+        }
+        drive_.end();
+        ceil_.end();
+        mix_.end();
+    }
+
+private:
+    struct S { double x1 = 0.0, f1 = 0.0; };
+    FxParams::Clip p_;
+    fxdetail::Slew drive_, ceil_, mix_;
+    std::array<S, 2> st_{};
+};
+
 class FxRack
 {
 public:
@@ -990,6 +1210,7 @@ public:
         phaser_.prepare(sr_);
         delay_.prepare(sr_);
         reverb_.prepare(sr_);
+        mb_.prepare(sr_);
         eq_.set(FxParams::Eq{});
         setParams(FxParams{});
         resetAll();
@@ -1001,9 +1222,10 @@ public:
     void setParams(const FxParams& p) noexcept
     {
         // Al encender un efecto se limpian sus colas, para que no suene lo que quedó de antes
-        const bool now[10] = {p.dist.on, p.ott.on, p.eq.on, p.flt.on, p.shift.on,
-                              p.chorus.on, p.flanger.on, p.phaser.on, p.delay.on, p.reverb.on};
-        for (int i = 0; i < 10; ++i)
+        const bool now[FxParams::kCount] = {p.dist.on, p.ott.on, p.eq.on, p.flt.on, p.shift.on,
+                                            p.chorus.on, p.flanger.on, p.phaser.on, p.delay.on, p.reverb.on,
+                                            p.mbdist.on, p.crush.on, p.clip.on};
+        for (int i = 0; i < FxParams::kCount; ++i)
         {
             if (now[i] && !on_[size_t(i)])
                 resetOne(i);
@@ -1026,6 +1248,9 @@ public:
         phaser_.set(p.phaser);
         delay_.set(p.delay, bpm_);
         reverb_.set(p.reverb);
+        mb_.set(p.mbdist);
+        crush_.set(p.crush);
+        clip_.set(p.clip);
     }
 
     bool anyOn() const noexcept
@@ -1071,9 +1296,9 @@ public:
             l[i] *= up;
             r[i] *= up;
         }
-        for (int slot = 0; slot < 10; ++slot)
+        for (int slot = 0; slot < FxParams::kCount; ++slot)
         {
-            const int fx = std::clamp(p_.order[size_t(slot)], 0, 9);
+            const int fx = std::clamp(p_.order[size_t(slot)], 0, FxParams::kCount - 1);
             if (!on_[size_t(fx)])
                 continue;
             switch (fx)
@@ -1087,7 +1312,10 @@ public:
             case 6: flanger_.process(l, r, n); break;
             case 7: phaser_.process(l, r, n); break;
             case 8: delay_.set(p_.delay, bpm_); delay_.process(l, r, n); break;
-            default: reverb_.process(l, r, n); break;
+            case 9: reverb_.process(l, r, n); break;
+            case 10: mb_.process(l, r, n); break;
+            case 11: crush_.process(l, r, n); break;
+            default: clip_.process(l, r, n); break;
             }
         }
         for (int i = 0; i < n; ++i)
@@ -1099,7 +1327,7 @@ public:
 
     void resetAll() noexcept
     {
-        for (int i = 0; i < 10; ++i)
+        for (int i = 0; i < FxParams::kCount; ++i)
             resetOne(i);
         quiet_ = 0.0;
     }
@@ -1118,13 +1346,16 @@ private:
         case 6: flanger_.reset(); break;
         case 7: phaser_.reset(); break;
         case 8: delay_.reset(); break;
-        default: reverb_.reset(); break;
+        case 9: reverb_.reset(); break;
+        case 10: mb_.reset(); break;
+        case 11: crush_.reset(); break;
+        default: clip_.reset(); break;
         }
     }
 
     double sr_ = 48000.0, bpm_ = 140.0, quiet_ = 0.0;
     bool cleared_ = false;
-    std::array<bool, 10> on_{};
+    std::array<bool, FxParams::kCount> on_{};
     FxParams p_;
     Distortion dist_;
     Ott ott_;
@@ -1136,6 +1367,9 @@ private:
     Phaser phaser_;
     Delay delay_;
     Reverb reverb_;
+    MbDistortion mb_;
+    Crusher crush_;
+    Clipper clip_;
 };
 
 } // namespace rdw

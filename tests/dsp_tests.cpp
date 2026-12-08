@@ -3,6 +3,7 @@
 #include "dsp/Lfo.h"
 
 #include <cstdio>
+#include <set>
 #include <vector>
 
 static int g_failures = 0;
@@ -1138,6 +1139,90 @@ static void testPitchMod()
     CHECK(fm6 > f0 * 0.64f && fm6 < f0 * 0.78f, "-6 semitonos la reduce a 0.707 veces");
 }
 
+static void testNewFx()
+{
+    std::printf("Multibanda, bitcrusher y clipper\n");
+    const double sr = 48000.0;
+    const auto rms = [](const std::vector<float>& v, size_t a) {
+        double s = 0.0;
+        for (size_t i = a; i < v.size(); ++i)
+            s += double(v[i]) * double(v[i]);
+        return std::sqrt(s / double(v.size() - a));
+    };
+    const auto tone = [&](double f, float a, int n) {
+        std::vector<float> v(static_cast<size_t>(n), 0.0f);
+        for (int i = 0; i < n; ++i)
+            v[size_t(i)] = a * float(std::sin(2.0 * rdw::kPi * f * double(i) / sr));
+        return v;
+    };
+    // Multibanda con drive 0 en todas las bandas: la suma es plana (casi no cambia el nivel) a distintas frecuencias
+    {
+        rdw::MbDistortion mb;
+        mb.prepare(sr);
+        rdw::FxParams::MbDist p;
+        p.low = p.mid = p.high = 0.0f;
+        p.mix = 1.0f;
+        mb.set(p);
+        for (double f : {60.0, 400.0, 1500.0, 6000.0})
+        {
+            auto l = tone(f, 0.5f, 24000), r = l;
+            mb.reset();
+            mb.process(l.data(), r.data(), 24000);
+            const double g = rms(l, 12000) / rms(tone(f, 0.5f, 24000), 12000);
+            std::printf("  multibanda sin drive, %5.0f Hz: ganancia %.3f\n", f, g);
+            CHECK(g > 0.93 && g < 1.07, "con drive 0 la multibanda es transparente");
+        }
+        // Drive solo en medios: el grave sigue limpio y el medio se aplana (menos pico)
+        p.mid = 0.9f;
+        mb.set(p);
+        auto lo = tone(60.0, 0.5f, 24000), ro = lo;
+        mb.reset();
+        mb.process(lo.data(), ro.data(), 24000);
+        CHECK(rms(lo, 12000) / rms(tone(60.0, 0.5f, 24000), 12000) > 0.93, "el drive de medios no ensucia el grave");
+    }
+    // Bitcrusher a 3 bits: pocos niveles distintos
+    {
+        rdw::Crusher c;
+        rdw::FxParams::Crush p;
+        p.bits = 3.0f;
+        p.rate = 0.0f;
+        p.mix = 1.0f;
+        c.set(p);
+        c.reset();
+        auto l = tone(220.0, 0.9f, 8000), r = l;
+        c.process(l.data(), r.data(), 8000); // el primer bloque lleva la mezcla de 0 a su valor
+        l = tone(220.0, 0.9f, 8000);
+        r = l;
+        c.process(l.data(), r.data(), 8000);
+        std::set<int> lv;
+        for (size_t i = 2000; i < l.size(); ++i)
+            lv.insert(int(std::lround(l[i] * 4.0f * 1000.0f)));
+        std::printf("  bitcrusher 3 bits: %zu niveles distintos\n", lv.size());
+        CHECK(lv.size() <= 9, "3 bits dan como mucho 8-9 niveles");
+    }
+    // Clipper: el pico no pasa del techo
+    {
+        rdw::Clipper c;
+        rdw::FxParams::Clip p;
+        p.drive = 1.0f;
+        p.ceilDb = -6.0f;
+        p.type = 0;
+        p.mix = 1.0f;
+        c.set(p);
+        c.reset();
+        auto l = tone(100.0, 0.8f, 24000), r = l;
+        c.process(l.data(), r.data(), 24000);
+        l = tone(100.0, 0.8f, 24000);
+        r = l;
+        c.process(l.data(), r.data(), 24000);
+        float pk = 0.0f;
+        for (size_t i = 12000; i < l.size(); ++i)
+            pk = std::max(pk, std::abs(l[i]));
+        std::printf("  clipper techo -6 dB: pico %.3f (esperado ~0.501)\n", pk);
+        CHECK(pk < 0.56f && pk > 0.45f, "el clipper limita el pico al techo");
+    }
+}
+
 static void testOtt()
 {
     std::printf("OTT (3 bandas)\n");
@@ -1327,6 +1412,7 @@ int main()
     testFm();
     testMixVolume();
     testPitchMod();
+    testNewFx();
     testLfoAnchor();
     testLfoRetrigSmooth();
     testStereoUnison();

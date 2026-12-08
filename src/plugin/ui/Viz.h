@@ -108,6 +108,116 @@ protected:
     float stateHash() const override { return P("fx_dist_mode") * 7.0f + P("fx_dist_drive") * 13.0f + P("fx_dist_mix") * 17.0f; }
 };
 
+// ------------------------------------------------------------------ Multibanda: tres bandas con su drive
+class MbGraph : public LiveGraph
+{
+public:
+    MbGraph(juce::AudioProcessorValueTreeState& a, juce::Colour c) : LiveGraph(a, c) {}
+
+    void paint(juce::Graphics& g) override
+    {
+        paintFrame(g);
+        const auto b = getLocalBounds().toFloat().reduced(10.0f, 14.0f);
+        const auto fx = [&](float hz) { return b.getX() + b.getWidth() * std::log(hz / 20.0f) / std::log(20000.0f / 20.0f); };
+        const float xl = fx(P("fx_mb_xlow")), xh = fx(P("fx_mb_xhigh"));
+        const float xs[4] = {b.getX(), xl, xh, b.getRight()};
+        const float ds[3] = {P("fx_mb_low"), P("fx_mb_mid"), P("fx_mb_high")};
+        for (int i = 0; i < 3; ++i)
+        {
+            const float h = 0.12f + 0.88f * ds[i];
+            const auto bar = juce::Rectangle<float>(xs[i] + 2.0f, b.getBottom() - b.getHeight() * h, xs[i + 1] - xs[i] - 4.0f, b.getHeight() * h);
+            g.setColour(colour_.withAlpha(0.25f + 0.5f * ds[i]));
+            g.fillRoundedRectangle(bar, 3.0f);
+        }
+        g.setColour(col::dim);
+        g.drawVerticalLine(juce::roundToInt(xl), b.getY(), b.getBottom());
+        g.drawVerticalLine(juce::roundToInt(xh), b.getY(), b.getBottom());
+        caption(g, U("DRIVE POR BANDA"));
+    }
+
+protected:
+    float stateHash() const override
+    {
+        return P("fx_mb_low") * 7.0f + P("fx_mb_mid") * 11.0f + P("fx_mb_high") * 13.0f + P("fx_mb_xlow") * 0.01f + P("fx_mb_xhigh") * 0.001f;
+    }
+};
+
+// ------------------------------------------------------------------ Bitcrusher: seno convertido en escalera
+class CrushGraph : public LiveGraph
+{
+public:
+    CrushGraph(juce::AudioProcessorValueTreeState& a, juce::Colour c) : LiveGraph(a, c) {}
+
+    void paint(juce::Graphics& g) override
+    {
+        paintFrame(g);
+        const auto b = getLocalBounds().toFloat().reduced(10.0f, 14.0f);
+        const double levels = std::pow(2.0, std::clamp(double(P("fx_crush_bits")), 1.0, 16.0) - 1.0);
+        const float r = std::clamp(P("fx_crush_rate"), 0.0f, 1.0f);
+        const int hold = juce::jmax(1, juce::roundToInt(1.0f + r * r * 47.0f));
+        constexpr int n = 200;
+        juce::Path orig, cr;
+        float held = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = float(i) / float(n - 1), v = float(std::sin(2.0 * 3.14159265 * 2.0 * double(x)));
+            if (i % juce::jmax(1, hold / 2 + 1) == 0)
+                held = float(std::floor(double(v) * levels + 0.5) / levels);
+            const float px = b.getX() + b.getWidth() * x;
+            const auto y = [&](float val) { return b.getCentreY() - val * b.getHeight() * 0.45f; };
+            i == 0 ? orig.startNewSubPath(px, y(v)) : orig.lineTo(px, y(v));
+            i == 0 ? cr.startNewSubPath(px, y(held)) : cr.lineTo(px, y(held));
+        }
+        g.setColour(col::dim.withAlpha(0.5f));
+        g.strokePath(orig, juce::PathStrokeType(1.0f));
+        g.setColour(colour_);
+        g.strokePath(cr, juce::PathStrokeType(2.0f));
+        caption(g, juce::String(P("fx_crush_bits"), 1) + " BIT");
+    }
+
+protected:
+    float stateHash() const override { return P("fx_crush_bits") * 5.0f + P("fx_crush_rate") * 11.0f; }
+};
+
+// ------------------------------------------------------------------ Clipper: curva de transferencia con techo
+class ClipGraph : public LiveGraph
+{
+public:
+    ClipGraph(juce::AudioProcessorValueTreeState& a, juce::Colour c) : LiveGraph(a, c) {}
+
+    void paint(juce::Graphics& g) override
+    {
+        paintFrame(g);
+        const auto b = getLocalBounds().toFloat().reduced(10.0f, 14.0f);
+        g.setColour(col::line);
+        g.drawHorizontalLine(juce::roundToInt(b.getCentreY()), b.getX(), b.getRight());
+        g.drawVerticalLine(juce::roundToInt(b.getCentreX()), b.getY(), b.getBottom());
+        g.setColour(col::dim.withAlpha(0.4f));
+        g.drawLine(b.getX(), b.getBottom(), b.getRight(), b.getY(), 1.0f);
+        const double drive = std::pow(10.0, double(P("fx_clip_drive")) * 24.0 / 20.0);
+        const double ceil = std::pow(10.0, double(std::clamp(P("fx_clip_ceil"), -12.0f, 0.0f)) / 20.0);
+        const int type = juce::roundToInt(P("fx_clip_type"));
+        const float mix = P("fx_clip_mix");
+        juce::Path p;
+        constexpr int n = 160;
+        for (int i = 0; i < n; ++i)
+        {
+            const double x = -1.0 + 2.0 * double(i) / double(n - 1), z = x * drive;
+            const double f = (type == 1 ? std::tanh(z) : fxdetail::clipG(z)) * ceil;
+            const double y = x * (1.0 - double(mix)) + f * double(mix);
+            const float px = b.getX() + b.getWidth() * float(i) / float(n - 1);
+            const float py = b.getCentreY() - float(juce::jlimit(-1.2, 1.2, y)) * b.getHeight() * 0.5f;
+            i == 0 ? p.startNewSubPath(px, py) : p.lineTo(px, py);
+        }
+        g.setColour(colour_);
+        g.strokePath(p, juce::PathStrokeType(2.2f));
+        caption(g, U("TECHO ") + juce::String(P("fx_clip_ceil"), 1) + " dB");
+    }
+
+protected:
+    float stateHash() const override { return P("fx_clip_drive") * 7.0f + P("fx_clip_ceil") * 3.0f + P("fx_clip_type") * 13.0f + P("fx_clip_mix") * 17.0f; }
+};
+
 // ------------------------------------------------------------------ OTT: nivel y ganancia por banda, en vivo
 class OttGraph : public LiveGraph
 {

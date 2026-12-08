@@ -179,4 +179,21 @@
     X(fx_reverb_mod, "Reverb Modulacion", 'F', 0.0f, 1.0f, 0.3f, 1.0f, 0.0f, "", false) \
     X(oscA_pitch, "Osc A Pitch (mod)", 'F', -24.0f, 24.0f, 0.0f, 1.0f, 0.01f, " st", true) \
     X(oscB_pitch, "Osc B Pitch (mod)", 'F', -24.0f, 24.0f, 0.0f, 1.0f, 0.01f, " st", true) \
-    X(noise_type, "Ruido Tipo", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false)
+    X(noise_type, "Ruido Tipo", 'I', 0.0f, 7.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(fx_mb_on, "Multibanda Activo", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(fx_mb_mode, "Multibanda Modo", 'I', 0.0f, 2.0f, 1.0f, 1.0f, 1.0f, "", false) \
+    X(fx_mb_low, "Multibanda Graves", 'F', 0.0f, 1.0f, 0.2f, 1.0f, 0.0f, "", true) \
+    X(fx_mb_mid, "Multibanda Medios", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
+    X(fx_mb_high, "Multibanda Agudos", 'F', 0.0f, 1.0f, 0.4f, 1.0f, 0.0f, "", true) \
+    X(fx_mb_xlow, "Multibanda Cruce graves", 'F', 40.0f, 400.0f, 150.0f, 0.5f, 1.0f, " Hz", false) \
+    X(fx_mb_xhigh, "Multibanda Cruce agudos", 'F', 800.0f, 8000.0f, 2500.0f, 0.5f, 1.0f, " Hz", false) \
+    X(fx_mb_mix, "Multibanda Mezcla", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true) \
+    X(fx_crush_on, "Crusher Activo", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(fx_crush_bits, "Crusher Bits", 'F', 1.0f, 16.0f, 8.0f, 1.0f, 0.01f, " bit", true) \
+    X(fx_crush_rate, "Crusher Rate", 'F', 0.0f, 1.0f, 0.2f, 1.0f, 0.0f, "", true) \
+    X(fx_crush_mix, "Crusher Mezcla", 'F', 0.0f, 1.0f, 0.5f, 1.0f, 0.0f, "", true) \
+    X(fx_clip_on, "Clipper Activo", 'B', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(fx_clip_drive, "Clipper Drive", 'F', 0.0f, 1.0f, 0.4f, 1.0f, 0.0f, "", true) \
+    X(fx_clip_ceil, "Clipper Techo", 'F', -12.0f, 0.0f, -1.0f, 1.0f, 0.1f, " dB", true) \
+    X(fx_clip_type, "Clipper Tipo", 'I', 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, "", false) \
+    X(fx_clip_mix, "Clipper Mezcla", 'F', 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, "", true)

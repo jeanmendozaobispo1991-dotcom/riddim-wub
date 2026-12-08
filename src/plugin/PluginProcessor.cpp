@@ -90,7 +90,7 @@ RiddimWubProcessor::RiddimWubProcessor()
         a.store(0.0f);
     for (auto& a : livePhase_)
         a.store(0.0f);
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kFxCount; ++i)
         order_[size_t(i)].store(i);
     for (int i = 0; i < 3; ++i)
         fillShapePreset(i, 6); // por defecto triángulo que empieza abajo, como el LFO inicial de Vital
@@ -214,7 +214,10 @@ rdw::FxParams RiddimWubProcessor::toFx(const float* v) const noexcept
     f.delay = {B(pid::fx_delay_on), I(pid::fx_delay_div), v[pid::fx_delay_fb], v[pid::fx_delay_mix], B(pid::fx_delay_ping)};
     f.reverb = {B(pid::fx_reverb_on),         v[pid::fx_reverb_size], v[pid::fx_reverb_damp], v[pid::fx_reverb_mix], v[pid::fx_reverb_decay],
                 v[pid::fx_reverb_pre], v[pid::fx_reverb_diff], v[pid::fx_reverb_mod]};
-    for (size_t i = 0; i < 10; ++i)
+    f.mbdist = {B(pid::fx_mb_on), I(pid::fx_mb_mode), v[pid::fx_mb_low], v[pid::fx_mb_mid], v[pid::fx_mb_high], v[pid::fx_mb_xlow], v[pid::fx_mb_xhigh], v[pid::fx_mb_mix]};
+    f.crush = {B(pid::fx_crush_on), v[pid::fx_crush_bits], v[pid::fx_crush_rate], v[pid::fx_crush_mix]};
+    f.clip = {B(pid::fx_clip_on), v[pid::fx_clip_drive], v[pid::fx_clip_ceil], I(pid::fx_clip_type), v[pid::fx_clip_mix]};
+    for (size_t i = 0; i < size_t(rdw::FxParams::kCount); ++i)
         f.order[i] = order_[i].load(std::memory_order_relaxed);
     return f;
 }
@@ -645,18 +648,36 @@ void RiddimWubProcessor::commitShapes()
 }
 
 // ---------------------------------------------------------------- orden de efectos
-std::array<int, 10> RiddimWubProcessor::getFxOrder() const
+std::array<int, RiddimWubProcessor::kFxCount> RiddimWubProcessor::getFxOrder() const
 {
-    std::array<int, 10> o{};
-    for (size_t i = 0; i < 10; ++i)
+    std::array<int, kFxCount> o{};
+    for (size_t i = 0; i < size_t(kFxCount); ++i)
         o[i] = order_[i].load();
     return o;
+}
+
+void RiddimWubProcessor::swapFxSlots(int a, int b)
+{
+    if (a < 0 || a >= kFxCount || b < 0 || b >= kFxCount || a == b)
+        return;
+    const int x = order_[size_t(a)].load(), y = order_[size_t(b)].load();
+    order_[size_t(a)].store(y);
+    order_[size_t(b)].store(x);
+    syncExtraToState();
+    sendChangeMessage();
+}
+
+void RiddimWubProcessor::setFxPinned(int mask)
+{
+    fxPinned_.store(mask & ((1 << kFxCount) - 1));
+    syncExtraToState();
+    sendChangeMessage();
 }
 
 void RiddimWubProcessor::moveFx(int slot, int direction)
 {
     const int other = slot + direction;
-    if (slot < 0 || slot > 9 || other < 0 || other > 9)
+    if (slot < 0 || slot >= kFxCount || other < 0 || other >= kFxCount)
         return;
     const int a = order_[size_t(slot)].load(), b = order_[size_t(other)].load();
     order_[size_t(slot)].store(b);
@@ -681,9 +702,10 @@ void RiddimWubProcessor::syncExtraToState()
         apvts.state.setProperty("rdw_nodes" + juce::String(i + 1), nn.joinIntoString(";"), nullptr);
     }
     juce::StringArray ord;
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kFxCount; ++i)
         ord.add(juce::String(order_[size_t(i)].load()));
     apvts.state.setProperty("rdw_fxorder", ord.joinIntoString(","), nullptr);
+    apvts.state.setProperty("rdw_fxpin", fxPinned_.load(), nullptr);
 }
 
 void RiddimWubProcessor::loadExtraFromState()
@@ -738,20 +760,24 @@ void RiddimWubProcessor::loadExtraFromState()
         }
     }
 
+    // Orden de efectos: los proyectos antiguos guardaban 10; los 3 nuevos se añaden al final
     const auto ord = juce::StringArray::fromTokens(orderText, ",", "");
-    std::array<int, 10> o{};
-    std::bitset<10> seen;
-    bool ok = ord.size() == 10;
-    for (int i = 0; ok && i < 10; ++i)
+    std::array<int, kFxCount> o{};
+    std::bitset<kFxCount> seen;
+    bool ok = ord.size() == 10 || ord.size() == kFxCount;
+    for (int i = 0; ok && i < ord.size(); ++i)
     {
         o[size_t(i)] = ord[i].getIntValue();
-        if (o[size_t(i)] < 0 || o[size_t(i)] > 9 || seen.test(size_t(o[size_t(i)])))
+        if (o[size_t(i)] < 0 || o[size_t(i)] >= ord.size() || seen.test(size_t(o[size_t(i)])))
             ok = false;
         else
             seen.set(size_t(o[size_t(i)]));
     }
-    for (int i = 0; i < 10; ++i)
+    for (int i = 10; ok && i < kFxCount && ord.size() == 10; ++i)
+        o[size_t(i)] = i;
+    for (int i = 0; i < kFxCount; ++i)
         order_[size_t(i)].store(ok ? o[size_t(i)] : i);
+    fxPinned_.store(int(apvts.state.getProperty("rdw_fxpin", 0)) & ((1 << kFxCount) - 1));
     syncExtraToState();
     sendChangeMessage();
 }
@@ -804,8 +830,9 @@ void RiddimWubProcessor::resetToDefaults()
     const int kinds[3] = {6, 6, 6};
     for (int i = 0; i < 3; ++i)
         fillShapePreset(i, kinds[i]);
-    for (int i = 0; i < 10; ++i)
+    for (int i = 0; i < kFxCount; ++i)
         order_[size_t(i)].store(i);
+    fxPinned_.store(0);
     apvts.state.setProperty("rdw_preset", "Init", nullptr);
     syncExtraToState();
     sendChangeMessage();
@@ -1350,6 +1377,15 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setP("noise_type", 1); // ruido rosa corto: el "clac" del disparo
         setP("noise_level", 0.18f);
         setP("noise_tone", 0.7f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 2);
+        setP("fx_mb_low", 0.0f);
+        setP("fx_mb_mid", 0.55f);
+        setP("fx_mb_high", 0.45f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 0);
+        setP("fx_clip_drive", 0.25f);
+        setP("fx_clip_ceil", -1.5f);
         break;
     case 25: // deathstep: metal oscuro con LFO aleatorio rapido, dos filtros, shift y phaser
         setP("oscA_table", 3);
@@ -1396,6 +1432,15 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setP("noise_type", 5); // digital: aspereza de bits
         setP("noise_level", 0.12f);
         setP("noise_tone", 0.8f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 0);
+        setP("fx_mb_low", 0.05f);
+        setP("fx_mb_mid", 0.6f);
+        setP("fx_mb_high", 0.4f);
+        setP("fx_crush_on", 1);
+        setP("fx_crush_bits", 6.0f);
+        setP("fx_crush_rate", 0.15f);
+        setP("fx_crush_mix", 0.35f);
         break;
     case 26: // screech: tabla chirriante, paso de banda que sube y baja, flanger y delay corto
         setP("oscA_table", 5);
@@ -1439,6 +1484,10 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setP("noise_type", 3); // azul: aire en los agudos del screech
         setP("noise_level", 0.1f);
         setP("noise_tone", 0.9f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 1);
+        setP("fx_clip_drive", 0.3f);
+        setP("fx_clip_ceil", -1.5f);
         break;
     case 27: // riddim: patron repetido; gate cuadrado a 1/8, segundo LFO en la forma de onda, Sub con RBass
         setP("oscA_table", 19);
@@ -1479,6 +1528,11 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setP("noise_type", 1);
         setP("noise_level", 0.08f);
         setP("noise_tone", 0.5f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 1);
+        setP("fx_mb_low", 0.1f);
+        setP("fx_mb_mid", 0.3f);
+        setP("fx_mb_high", 0.15f);
         break;
     case 28: // growl con FM: el indice se mueve con un LFO triangular, vocal movida por LFO 2, reverb corto
         setP("oscA_table", 13);
@@ -1555,6 +1609,14 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setP("noise_type", 6); // metalico
         setP("noise_level", 0.1f);
         setP("noise_tone", 0.85f);
+        setP("fx_crush_on", 1);
+        setP("fx_crush_bits", 8.0f);
+        setP("fx_crush_rate", 0.3f);
+        setP("fx_crush_mix", 0.3f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 0);
+        setP("fx_clip_drive", 0.2f);
+        setP("fx_clip_ceil", -2.0f);
         break;
     case 30: // vocal: filtro de formantes con la vocal moviendose, chorus y delay
         setP("oscA_table", 2);
@@ -1663,6 +1725,15 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pitch", 3, 0.5f);
         setMod("oscA_fm", 3, 0.5f);
         setMod("flt1_cutoff", 3, 0.5f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 2);
+        setP("fx_mb_low", 0.15f);
+        setP("fx_mb_mid", 0.6f);
+        setP("fx_mb_high", 0.3f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 0);
+        setP("fx_clip_drive", 0.3f);
+        setP("fx_clip_ceil", -1.0f);
         break;
     case 33: // metalico: tabla Metal, FM alta, filtro peine que cae
         setP("oscA_table", 3);
@@ -1698,6 +1769,15 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscB_pitch", 3, 0.3f);
         setMod("oscA_fm", 3, 0.5f);
         setMod("flt1_cutoff", 3, 0.45f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 0);
+        setP("fx_mb_low", 0.0f);
+        setP("fx_mb_mid", 0.6f);
+        setP("fx_mb_high", 0.5f);
+        setP("fx_crush_on", 1);
+        setP("fx_crush_bits", 9.0f);
+        setP("fx_crush_rate", 0.2f);
+        setP("fx_crush_mix", 0.3f);
         break;
     case 34: // chirriante: tabla Screech, paso de banda alto, caida rapida de tono
         setP("oscA_table", 5);
@@ -1728,6 +1808,10 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pitch", 3, 0.3f);
         setMod("flt1_cutoff", 3, 0.4f);
         setMod("oscA_warp1", 3, 0.4f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 1);
+        setP("fx_clip_drive", 0.3f);
+        setP("fx_clip_ceil", -1.5f);
         break;
     case 35: // vocal: el filtro de formantes pasa de una vocal a otra con el golpe
         setP("oscA_table", 13);
@@ -1793,6 +1877,14 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pitch", 3, 0.25f);
         setMod("oscA_pos", 3, 0.3f);
         setMod("flt1_cutoff", 3, 0.4f);
+        setP("fx_crush_on", 1);
+        setP("fx_crush_bits", 5.0f);
+        setP("fx_crush_rate", 0.25f);
+        setP("fx_crush_mix", 0.6f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 0);
+        setP("fx_clip_drive", 0.25f);
+        setP("fx_clip_ceil", -1.5f);
         break;
     case 37: // golpe de Sub: casi todo grave, caida de tono marcada y poco brillo
         setP("oscA_table", 0);
@@ -1828,6 +1920,10 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscA_pitch", 3, 0.4f);
         setMod("oscA_fm", 3, 0.3f);
         setMod("flt1_cutoff", 3, 0.4f);
+        setP("fx_clip_on", 1);
+        setP("fx_clip_type", 1);
+        setP("fx_clip_drive", 0.2f);
+        setP("fx_clip_ceil", -1.0f);
         break;
     case 38: // doble: A cae de tono y B sube, se cruzan en el golpe
         setP("oscA_table", 27);
@@ -1864,6 +1960,11 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("oscB_pitch", 3, -0.25f);
         setMod("oscA_fm", 3, 0.5f);
         setMod("flt1_cutoff", 3, 0.4f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 0);
+        setP("fx_mb_low", 0.05f);
+        setP("fx_mb_mid", 0.55f);
+        setP("fx_mb_high", 0.4f);
         break;
     case 39: // traqueteo: golpe con un LFO rapido 1/32 que lo hace vibrar, ruido de vinilo
         setP("oscA_table", 22);
@@ -1895,6 +1996,15 @@ void RiddimWubProcessor::loadFactoryPreset(int index)
         setMod("flt1_cutoff", 0, 0.35f);
         setMod("oscA_pos", 3, 0.3f);
         setMod("oscA_fm", 0, 0.1f);
+        setP("fx_crush_on", 1);
+        setP("fx_crush_bits", 7.0f);
+        setP("fx_crush_rate", 0.2f);
+        setP("fx_crush_mix", 0.3f);
+        setP("fx_mb_on", 1);
+        setP("fx_mb_mode", 2);
+        setP("fx_mb_low", 0.0f);
+        setP("fx_mb_mid", 0.5f);
+        setP("fx_mb_high", 0.4f);
         break;
     default: // caída de sub con glide
         setP("oscA_level", 0.3f);
